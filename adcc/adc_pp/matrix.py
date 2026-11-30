@@ -1610,15 +1610,14 @@ def block_ph_ph_4(hf, mp, intermediates):
 # 4th order coupling
 #
 def block_ph_pphh_4(hf, mp, intermediates):
-    pia_ooov = intermediates.adc3_pia
-    pib_ovvv = intermediates.adc3_pib
-
     p0_2 = mp.diffdm(level=2)
     p0_2_oo, p0_2_vv, t1_2 = p0_2.oo, p0_2.vv, p0_2.ov
 
     t2_1 = mp.t2(b.oovv)
     t2_2 = mp.td2(b.oovv)
     t3_2 = mp.tt2(b.ooovvv)
+    t2_3 = mp.td3(b.oovv)
+    t3_3 = mp.tt3(b.ooovvv) # TO DO: Implement in LazyMP.py
 
     # MP3 diffdm
     p0_3 = mp.diffdm(3)
@@ -1632,10 +1631,35 @@ def block_ph_pphh_4(hf, mp, intermediates):
     t2eri_5 = mp.t2eri(b.oovv, b.vv).evaluate()
     t2eri_6 = mp.t2eri(b.ovvv, b.oo).evaluate()
     t2eri_7 = mp.t2eri(b.ovvv, b.ov).evaluate()
+    t2eri_A = (
+        + 2.0 * mp.t2eri(b.ooov, b.ov).antisymmetrise(0, 1)
+        + 0.5 * mp.t2eri(b.ooov, b.vv)                     
+    )
+    t2eri_B = (
+        + 2.0 * mp.t2eri(b.ovvv, b.ov).antisymmetrise(2, 3)
+        - 0.5 * mp.t2eri(b.ovvv, b.oo)  
+    ).evaluate()
+    # TO DO:
+    # Group 3rd-order terms with h.ooov (h.ovvv) and 4th-order terms with t2eri_A (t2eri_B).
+    # Note that:
+    #     intermediates.adc3_pia = h.ooov - t2eri_A
+    #     intermediates.adc3_pib = h.ovvv + t2eri_B
+    # If we remove 3rd-order terms and replace t2eri_A with adc3_pia in 4th-order terms,
+    # the sign must change (or we have to take pia_ooov = - intermediates.adc3_pia).
+    # For the "t2eri_B/adc3_pib" counterpart this is not an issue. 
+    #
+    # However, if we do so, we'll lose the possibility of keeping separated contributions
+    # at different order, and we'll need to write explicitly the code for each PT order.
+    #
+    # The following intermediates are needed anyways, as they appear in 1st + 2nd order
+    # contributions.
+    pia_ooov = intermediates.adc3_pia
+    pib_ovvv = intermediates.adc3_pib
 
     def apply(ampl):
         ur2 = ampl.pphh
         return AmplitudeVector(ph=(
+            # 1st + 2nd order
             + einsum("jkib,jkab->ia", pia_ooov, ur2)
             + einsum("ijbc,jabc->ia", ur2, pib_ovvv)
             # 2nd order
@@ -1758,253 +1782,1475 @@ def block_ph_pphh_4(hf, mp, intermediates):
             # N^7: O^3V^4 / N^6: O^3V^3
             + 1 * einsum("ikmc,kmac->ia",
                          einsum("kcde,iemd->ikmc",
-                                einsum("jlbe,jklbcd->kcde", ur2, t3_2),
-                                hf.ovov), t2_1)
+                                einsum("jlbe,jklbcd->kcde", ur2, t3_2), hf.ovov), t2_1)
             - 1 * einsum("ikmb,kmab->ia",
                          einsum("kbde,iemd->ikmb",
-                                einsum("jlce,jklbcd->kbde", t2_1, t3_2),
-                                hf.ovov), ur2)
+                                einsum("jlce,jklbcd->kbde", t2_1, t3_2), hf.ovov), ur2)
             - 1 * einsum("idef,adef->ia",
                          einsum("kbde,ikbf->idef",
-                                einsum("jlce,jklbcd->kbde", t2_1, t3_2),
-                                ur2), hf.vvvv)
+                                einsum("jlce,jklbcd->kbde", t2_1, t3_2), ur2), hf.vvvv)
             - 1 * einsum("idef,adef->ia",
                          einsum("kcdf,ikce->idef",
-                                einsum("jlbf,jklbcd->kcdf", ur2, t3_2),
-                                t2_1), hf.vvvv)
+                                einsum("jlbf,jklbcd->kcdf", ur2, t3_2), t2_1), hf.vvvv)
             - 0.5 * einsum("ikme,kema->ia",
                            einsum("kcde,imcd->ikme",
-                                  einsum("jlbe,jklbcd->kcde", ur2, t3_2),
-                                  t2_1), hf.ovov)
+                                  einsum("jlbe,jklbcd->kcde", ur2, t3_2), t2_1), hf.ovov)
             - 0.5 * einsum("ikme,kema->ia",
                            einsum("kcde,imcd->ikme",
-                                  einsum("jlbe,jklbcd->kcde", t2_1, t3_2),
-                                  ur2), hf.ovov)
+                                  einsum("jlbe,jklbcd->kcde", t2_1, t3_2), ur2), hf.ovov)
             # N^7: O^4V^3 / N^6: O^3V^3
-            + 1 * einsum("ijlb,jlab->ia", einsum("jklbcd,ikdc->ijlb", t3_2, t2eri_4), ur2)
-            + 1 * einsum("ikld,lkda->ia", einsum("ijbc,jklbcd->ikld", ur2, t3_2), t2eri_4)
-            + 0.5 * einsum("ijld,jlad->ia", einsum("ikbc,jklbcd->ijld", ur2, t3_3), hf.oovv)
-            - 0.5 * einsum("ijkb,jkab->ia", einsum("jklbcd,ilcd->ijkb", t3_3, hf.oovv), ur2)
-            - 0.25 * einsum("iklc,klac->ia", einsum("ijbd,jklbcd->iklc", ur2, t3_2), t2eri_5)
-            + 0.25 * einsum("ijkb,jkab->ia", einsum("jklbcd,ilcd->ijkb", t3_2, t2eri_3), ur2)
-            + 1 * einsum("ilme,lema->ia", einsum("jlmd,ijde->ilme", einsum("kmbc,jklbcd->jlmd", ur2, t3_2), t2_1), hf.ovov)
-            + 1 * einsum("ikme,kema->ia", einsum("ijkb,jmbe->ikme", einsum("ilcd,jklbcd->ijkb", t2_1, t3_2), ur2), hf.ovov)
-            + 1 * einsum("ijlc,jlac->ia", einsum("ikbd,jklbcd->ijlc", einsum("kmbe,iemd->ikbd", ur2, hf.ovov), t3_2), t2_1)
-            + 0.5 * einsum("me,imae->ia", einsum("jlmc,jlce->me", einsum("kmbd,jklbcd->jlmc", t2_1, t3_2), hf.oovv), ur2)
-            + 0.5 * einsum("me,imae->ia", einsum("jkmb,jkbe->me", einsum("jklbcd,lmcd->jkmb", t3_2, hf.oovv), t2_1), ur2)
-            - 1 * einsum("ijnb,jnab->ia", einsum("jkmb,ikmn->ijnb", einsum("lmcd,jklbcd->jkmb", t2_1, t3_2), hf.oooo), ur2)
-            - 1 * einsum("ijmd,jmad->ia", einsum("jlnd,ilmn->ijmd", einsum("knbc,jklbcd->jlnd", ur2, t3_2), hf.oooo), t2_1)
-            - 1 * einsum("ikme,kema->ia", einsum("jkmb,ijbe->ikme", einsum("lmcd,jklbcd->jkmb", t2_1, t3_2), ur2), hf.ovov)
-            - 0.5 * einsum("ijle,jlae->ia", einsum("jlmd,iemd->ijle", einsum("kmbc,jklbcd->jlmd", t2_1, t3_2), hf.ovov), ur2)
-            - 0.5 * einsum("ijle,jlae->ia", einsum("jlmd,iemd->ijle", einsum("kmbc,jklbcd->jlmd", ur2, t3_2), hf.ovov), t2_1)
-            - 0.25 * einsum("ijld,jlad->ia", einsum("ikbc,jklbcd->ijld", einsum("mnbc,ikmn->ikbc", ur2, hf.oooo), t3_2), t2_1)
-            - 0.25 * einsum("ibef,abef->ia", einsum("ijlb,jlef->ibef", einsum("ikcd,jklbcd->ijlb", t2_1, t3_2), ur2), hf.vvvv)
+            + 1 * einsum("ijlb,jlab->ia",
+                         einsum("jklbcd,ikdc->ijlb", t3_2, t2eri_4), ur2)
+            + 1 * einsum("ikld,lkda->ia",
+                         einsum("ijbc,jklbcd->ikld", ur2, t3_2), t2eri_4)
+            + 0.5 * einsum("ijld,jlad->ia",
+                           einsum("ikbc,jklbcd->ijld", ur2, t3_3), hf.oovv)
+            - 0.5 * einsum("ijkb,jkab->ia",
+                           einsum("jklbcd,ilcd->ijkb", t3_3, hf.oovv), ur2)
+            - 0.25 * einsum("iklc,klac->ia",
+                            einsum("ijbd,jklbcd->iklc", ur2, t3_2), t2eri_5)
+            + 0.25 * einsum("ijkb,jkab->ia",
+                            einsum("jklbcd,ilcd->ijkb", t3_2, t2eri_3), ur2)
+            + 1 * einsum("ilme,lema->ia",
+                         einsum("jlmd,ijde->ilme",
+                                einsum("kmbc,jklbcd->jlmd", ur2, t3_2), t2_1), hf.ovov)
+            + 1 * einsum("ikme,kema->ia",
+                         einsum("ijkb,jmbe->ikme",
+                                einsum("ilcd,jklbcd->ijkb", t2_1, t3_2), ur2), hf.ovov)
+            + 1 * einsum("ijlc,jlac->ia",
+                         einsum("ikbd,jklbcd->ijlc",
+                                einsum("kmbe,iemd->ikbd", ur2, hf.ovov), t3_2), t2_1)
+            + 0.5 * einsum("me,imae->ia",
+                           einsum("jlmc,jlce->me",
+                                  einsum("kmbd,jklbcd->jlmc", t2_1, t3_2), hf.oovv), ur2)
+            + 0.5 * einsum("me,imae->ia",
+                           einsum("jkmb,jkbe->me",
+                                  einsum("jklbcd,lmcd->jkmb", t3_2, hf.oovv), t2_1), ur2)
+            - 1 * einsum("ijnb,jnab->ia",
+                         einsum("jkmb,ikmn->ijnb",
+                                einsum("lmcd,jklbcd->jkmb", t2_1, t3_2), hf.oooo), ur2)
+            - 1 * einsum("ijmd,jmad->ia",
+                         einsum("jlnd,ilmn->ijmd",
+                                einsum("knbc,jklbcd->jlnd", ur2, t3_2), hf.oooo), t2_1)
+            - 1 * einsum("ikme,kema->ia",
+                         einsum("jkmb,ijbe->ikme",
+                                einsum("lmcd,jklbcd->jkmb", t2_1, t3_2), ur2), hf.ovov)
+            - 0.5 * einsum("ijle,jlae->ia",
+                           einsum("jlmd,iemd->ijle",
+                                  einsum("kmbc,jklbcd->jlmd", t2_1, t3_2), hf.ovov), ur2)
+            - 0.5 * einsum("ijle,jlae->ia",
+                           einsum("jlmd,iemd->ijle",
+                                  einsum("kmbc,jklbcd->jlmd", ur2, t3_2), hf.ovov), t2_1)
+            - 0.25 * einsum("ijld,jlad->ia",
+                            einsum("ikbc,jklbcd->ijld",
+                                   einsum("mnbc,ikmn->ikbc", ur2, hf.oooo), t3_2), t2_1)
+            - 0.25 * einsum("ibef,abef->ia",
+                            einsum("ijlb,jlef->ibef",
+                                   einsum("ikcd,jklbcd->ijlb", t2_1, t3_2), ur2), hf.vvvv)
             # N^6: O^1V^5 / N^4: V^4
-            + 0.5 * einsum("ijkb,jkab->ia", einsum("ibce,jkce->ijkb", einsum("bcdf,ifde->ibce", einsum("lmbd,lmcf->bcdf", t2_1, t2_1), hf.ovvv), t2_1), ur2)
-            + 0.5 * einsum("ilmd,lmad->ia", einsum("icde,lmce->ilmd", einsum("bcdf,ibef->icde", einsum("jkbc,jkdf->bcdf", ur2, t2_1), hf.ovvv), t2_1), t2_1)
+            + 0.5 * einsum("ijkb,jkab->ia",
+                           einsum("ibce,jkce->ijkb",
+                                  einsum("bcdf,ifde->ibce",
+                                         einsum("lmbd,lmcf->bcdf", t2_1, t2_1), hf.ovvv), t2_1), ur2)
+            + 0.5 * einsum("ilmd,lmad->ia",
+                           einsum("icde,lmce->ilmd",
+                                  einsum("bcdf,ibef->icde",
+                                         einsum("jkbc,jkdf->bcdf", ur2, t2_1), hf.ovvv), t2_1), t2_1)
             # N^6: O^2V^4 / N^4: V^4
-            - 1 * einsum("ilbe,lbae->ia", einsum("bcde,idlc->ilbe", einsum("jkbc,jkde->bcde", ur2, t2_1), t2sq), hf.ovvv)
-            - 1 * einsum("ikef,kfae->ia", einsum("cdef,ikcd->ikef", einsum("lmce,lmdf->cdef", t2_1, t2_1), einsum("ijbc,jkbd->ikcd", ur2, t2_1)), hf.ovvv)
+            - 1 * einsum("ilbe,lbae->ia",
+                         einsum("bcde,idlc->ilbe",
+                                einsum("jkbc,jkde->bcde", ur2, t2_1), t2sq), hf.ovvv)
+            - 1 * einsum("ikef,kfae->ia",
+                         einsum("cdef,ikcd->ikef",
+                                einsum("lmce,lmdf->cdef", t2_1, t2_1),
+                                       einsum("ijbc,jkbd->ikcd", ur2, t2_1)), hf.ovvv)
             # N^6: O^3V^3 / N^6: O^3V^3
-            + 0.5 * einsum("kd,ikad->ia", einsum("jlbc,jklbcd->kd", ur2, t3_3), hf.oovv)
-            + 0.5 * einsum("kc,ikac->ia", einsum("jlbd,jklbcd->kc", ur2, t3_2), t2eri_4)
-            + 0.5 * einsum("kc,kica->ia", einsum("jlbd,jklbcd->kc", ur2, t3_2), t2eri_4)
-            - 0.25 * einsum("lc,ilac->ia", einsum("jkbd,jklbcd->lc", ur2, t3_2), t2eri_3)
-            - 0.25 * einsum("lc,ilac->ia", einsum("jkbd,jklbcd->lc", ur2, t3_2), t2eri_5)
-            - 0.5 * einsum("me,imae->ia", einsum("kb,kmbe->me", einsum("jklbcd,jlcd->kb", t3_2, hf.oovv), t2_1), ur2)
-            - 0.5 * einsum("me,imae->ia", einsum("kb,kmbe->me", einsum("jlcd,jklbcd->kb", t2_1, t3_2), hf.oovv), ur2)
+            + 0.5 * einsum("kd,ikad->ia",
+                           einsum("jlbc,jklbcd->kd", ur2, t3_3), hf.oovv)
+            + 0.5 * einsum("kc,ikac->ia",
+                           einsum("jlbd,jklbcd->kc", ur2, t3_2), t2eri_4)
+            + 0.5 * einsum("kc,kica->ia",
+                           einsum("jlbd,jklbcd->kc", ur2, t3_2), t2eri_4)
+            - 0.25 * einsum("lc,ilac->ia",
+                            einsum("jkbd,jklbcd->lc", ur2, t3_2), t2eri_3)
+            - 0.25 * einsum("lc,ilac->ia",
+                            einsum("jkbd,jklbcd->lc", ur2, t3_2), t2eri_5)
+            - 0.5 * einsum("me,imae->ia",
+                           einsum("kb,kmbe->me",
+                                  einsum("jklbcd,jlcd->kb", t3_2, hf.oovv), t2_1), ur2)
+            - 0.5 * einsum("me,imae->ia",
+                           einsum("kb,kmbe->me",
+                                  einsum("jlcd,jklbcd->kb", t2_1, t3_2), hf.oovv), ur2)
             # N^6: O^3V^3 / N^4: V^4
-            - 2 * einsum("ibde,aebd->ia", einsum("ijde,jb->ibde", einsum("ikcd,jkce->ijde", ur2, t2_1), t1_2), hf.vvvv)
-            - 0.5 * einsum("icde,aecd->ia", einsum("ijke,jkcd->icde", einsum("jkbe,ib->ijke", t2_1, t1_2), ur2), hf.vvvv)
+            - 2 * einsum("ibde,aebd->ia",
+                         einsum("ijde,jb->ibde",
+                                einsum("ikcd,jkce->ijde", ur2, t2_1), t1_2), hf.vvvv)
+            - 0.5 * einsum("icde,aecd->ia",
+                           einsum("ijke,jkcd->icde",
+                                  einsum("jkbe,ib->ijke", t2_1, t1_2), ur2), hf.vvvv)
             # N^6: O^3V^3 / N^4: O^1V^3
-            + 1 * einsum("ijcd,jdca->ia", einsum("ikbd,jkbc->ijcd", ur2, t2_2), t2eri_7)
-            + 1 * einsum("ijbc,jabc->ia", einsum("ikbd,jckd->ijbc", ur2, t2sq), t2eri_B)
-            + 1 * einsum("ijbc,jabc->ia", einsum("jkcd,ibkd->ijbc", ur2, t2sq), t2eri_B)
-            - 2 * einsum("ikbd,kdab->ia", einsum("ijcd,jkbc->ikbd", ur2, t2_3), hf.ovvv)
-            - 0.5 * einsum("ijkd,jkad->ia", einsum("jkbc,idbc->ijkd", t2_3, hf.ovvv), ur2)
-            + 1 / 8 * einsum("ijkd,jkad->ia", einsum("jkbc,idbc->ijkd", t2_2, t2eri_6), ur2)
-            + 1 * einsum("ijkb,jkab->ia", einsum("jkcd,ibcd->ijkb", einsum("jkce,de->jkcd", t2_1, p0_2_vv), hf.ovvv), ur2)
-            + 1 * einsum("ijkb,jkab->ia", einsum("jkcd,ibcd->ijkb", einsum("klce,jdle->jkcd", t2_1, t2sq), hf.ovvv), ur2)
-            + 1 * einsum("de,iead->ia", einsum("klcd,kcle->de", einsum("jkbc,jlbd->klcd", ur2, t2_1), t2sq), hf.ovvv)
-            - 1 * einsum("jb,ijab->ia", einsum("jkle,klbe->jb", einsum("klcd,jecd->jkle", t2_1, t2eri_7), t2_1), ur2)
-            - 1 * einsum("ijkb,jkab->ia", einsum("ibcd,jkcd->ijkb", einsum("imld,lcmb->ibcd", hf.ooov, t2sq), t2_1), ur2)
-            - 1 * einsum("cd,icad->ia", einsum("jlce,jdle->cd", einsum("jkbc,klbe->jlce", ur2, t2_1), t2sq), hf.ovvv)
-            - 1 * einsum("ilde,lade->ia", einsum("jlcd,ijce->ilde", einsum("klbd,jkbc->jlcd", ur2, t2_2), t2_1), hf.ovvv)
-            - 1 * einsum("ijce,jace->ia", einsum("ikbe,jkbc->ijce", einsum("ilde,klbd->ikbe", ur2, t2_1), t2_2), hf.ovvv)
-            - 1 * einsum("ilce,lace->ia", einsum("jlbe,ijbc->ilce", einsum("klde,jkbd->jlbe", ur2, t2_1), t2_2), hf.ovvv)
-            - 2 * einsum("ijkb,jkab->ia", einsum("iklc,jlbc->ijkb", einsum("iecd,kdle->iklc", hf.ovvv, t2sq), t2_1), ur2)
-            - 2 * einsum("ikcd,kcad->ia", einsum("ikce,de->ikcd", einsum("ijbc,jkbe->ikce", ur2, t2_1), p0_2_vv), hf.ovvv)
-            - 2 * einsum("ikcd,kcad->ia", einsum("jkbd,ijbc->ikcd", einsum("klbe,jdle->jkbd", t2_1, t2sq), ur2), hf.ovvv)
-            - 2 * einsum("ilbe,lbae->ia", einsum("jlbd,idje->ilbe", einsum("jkbc,klcd->jlbd", ur2, t2_1), t2sq), hf.ovvv)
-            - 2 * einsum("ikld,kdla->ia", einsum("klbe,ibde->ikld", einsum("jkbc,jlce->klbe", ur2, t2_1), hf.ovvv), t2sq)
-            + 2 * einsum("ilde,lead->ia", einsum("ikcd,kelc->ilde", einsum("ijbc,jkbd->ikcd", ur2, t2_1), t2sq), hf.ovvv)
-            + 2 * einsum("ikcd,kcad->ia", einsum("ilcd,kl->ikcd", einsum("ijbc,jlbd->ilcd", ur2, t2_1), p0_2_oo), hf.ovvv)
-            + 1 * einsum("ilmd,lmad->ia", einsum("icde,lmce->ilmd", einsum("jncd,inje->icde", einsum("jkbc,knbd->jncd", ur2, t2_1), hf.ooov), t2_1), t2_1)
-            + 1 * einsum("ilmf,lmaf->ia", einsum("lmde,ifde->ilmf", einsum("kmcd,klce->lmde", einsum("jkbc,jmbd->kmcd", ur2, t2_1), t2_1), hf.ovvv), t2_1)
-            + 1 * einsum("imbf,mbaf->ia", einsum("iklm,klbf->imbf", einsum("ilde,kmde->iklm", t2_1, t2_1), einsum("jkbc,jlcf->klbf", ur2, t2_1)), hf.ovvv)
-            + 0.5 * einsum("ikcd,kcad->ia", einsum("jkbd,ijbc->ikcd", einsum("jklm,lmbd->jkbd", einsum("jkef,lmef->jklm", t2_1, t2_1), t2_1), ur2), hf.ovvv)
-            + 0.5 * einsum("ilmf,lmaf->ia", einsum("lmde,ifde->ilmf", einsum("cd,lmce->lmde", einsum("jkbc,jkbd->cd", ur2, t2_1), t2_1), hf.ovvv), t2_1)
-            - 2 * einsum("ildf,lfad->ia", einsum("lmde,imef->ildf", einsum("kmcd,klce->lmde", einsum("jkbc,jmbd->kmcd", ur2, t2_1), t2_1), t2_1), hf.ovvv)
-            - 0.5 * einsum("imdf,mdaf->ia", einsum("lmef,ilde->imdf", einsum("jklm,jkef->lmef", einsum("jkbc,lmbc->jklm", ur2, t2_1), t2_1), t2_1), hf.ovvv)
+            + 1 * einsum("ijcd,jdca->ia",
+                         einsum("ikbd,jkbc->ijcd", ur2, t2_2), t2eri_7)
+            + 1 * einsum("ijbc,jabc->ia",
+                         einsum("ikbd,jckd->ijbc", ur2, t2sq), t2eri_B)
+            + 1 * einsum("ijbc,jabc->ia",
+                         einsum("jkcd,ibkd->ijbc", ur2, t2sq), t2eri_B)
+            - 2 * einsum("ikbd,kdab->ia",
+                         einsum("ijcd,jkbc->ikbd", ur2, t2_3), hf.ovvv)
+            - 0.5 * einsum("ijkd,jkad->ia",
+                           einsum("jkbc,idbc->ijkd", t2_3, hf.ovvv), ur2)
+            + 1 / 8 * einsum("ijkd,jkad->ia",
+                             einsum("jkbc,idbc->ijkd", t2_2, t2eri_6), ur2)
+            + 1 * einsum("ijkb,jkab->ia",
+                         einsum("jkcd,ibcd->ijkb",
+                                einsum("jkce,de->jkcd", t2_1, p0_2_vv), hf.ovvv), ur2)
+            + 1 * einsum("ijkb,jkab->ia",
+                         einsum("jkcd,ibcd->ijkb",
+                                einsum("klce,jdle->jkcd", t2_1, t2sq), hf.ovvv), ur2)
+            + 1 * einsum("de,iead->ia",
+                         einsum("klcd,kcle->de",
+                                einsum("jkbc,jlbd->klcd", ur2, t2_1), t2sq), hf.ovvv)
+            - 1 * einsum("jb,ijab->ia",
+                         einsum("jkle,klbe->jb",
+                                einsum("klcd,jecd->jkle", t2_1, t2eri_7), t2_1), ur2)
+            - 1 * einsum("ijkb,jkab->ia",
+                         einsum("ibcd,jkcd->ijkb",
+                                einsum("imld,lcmb->ibcd", hf.ooov, t2sq), t2_1), ur2)
+            - 1 * einsum("cd,icad->ia",
+                         einsum("jlce,jdle->cd",
+                                einsum("jkbc,klbe->jlce", ur2, t2_1), t2sq), hf.ovvv)
+            - 1 * einsum("ilde,lade->ia",
+                         einsum("jlcd,ijce->ilde",
+                                einsum("klbd,jkbc->jlcd", ur2, t2_2), t2_1), hf.ovvv)
+            - 1 * einsum("ijce,jace->ia",
+                         einsum("ikbe,jkbc->ijce",
+                                einsum("ilde,klbd->ikbe", ur2, t2_1), t2_2), hf.ovvv)
+            - 1 * einsum("ilce,lace->ia",
+                         einsum("jlbe,ijbc->ilce",
+                                einsum("klde,jkbd->jlbe", ur2, t2_1), t2_2), hf.ovvv)
+            - 2 * einsum("ijkb,jkab->ia",
+                         einsum("iklc,jlbc->ijkb",
+                                einsum("iecd,kdle->iklc", hf.ovvv, t2sq), t2_1), ur2)
+            - 2 * einsum("ikcd,kcad->ia",
+                         einsum("ikce,de->ikcd",
+                                einsum("ijbc,jkbe->ikce", ur2, t2_1), p0_2_vv), hf.ovvv)
+            - 2 * einsum("ikcd,kcad->ia",
+                         einsum("jkbd,ijbc->ikcd",
+                                einsum("klbe,jdle->jkbd", t2_1, t2sq), ur2), hf.ovvv)
+            - 2 * einsum("ilbe,lbae->ia",
+                         einsum("jlbd,idje->ilbe",
+                                einsum("jkbc,klcd->jlbd", ur2, t2_1), t2sq), hf.ovvv)
+            - 2 * einsum("ikld,kdla->ia",
+                         einsum("klbe,ibde->ikld",
+                                einsum("jkbc,jlce->klbe", ur2, t2_1), hf.ovvv), t2sq)
+            + 2 * einsum("ilde,lead->ia",
+                         einsum("ikcd,kelc->ilde",
+                                einsum("ijbc,jkbd->ikcd", ur2, t2_1), t2sq), hf.ovvv)
+            + 2 * einsum("ikcd,kcad->ia",
+                         einsum("ilcd,kl->ikcd",
+                                einsum("ijbc,jlbd->ilcd", ur2, t2_1), p0_2_oo), hf.ovvv)
+            + 1 * einsum("ilmd,lmad->ia",
+                         einsum("icde,lmce->ilmd",
+                                einsum("jncd,inje->icde",
+                                       einsum("jkbc,knbd->jncd", ur2, t2_1), hf.ooov), t2_1), t2_1)
+            + 1 * einsum("ilmf,lmaf->ia",
+                         einsum("lmde,ifde->ilmf",
+                                einsum("kmcd,klce->lmde",
+                                       einsum("jkbc,jmbd->kmcd", ur2, t2_1), t2_1), hf.ovvv), t2_1)
+            + 1 * einsum("imbf,mbaf->ia",
+                         einsum("iklm,klbf->imbf",
+                                einsum("ilde,kmde->iklm", t2_1, t2_1),
+                                       einsum("jkbc,jlcf->klbf", ur2, t2_1)), hf.ovvv)
+            + 0.5 * einsum("ikcd,kcad->ia",
+                           einsum("jkbd,ijbc->ikcd",
+                                  einsum("jklm,lmbd->jkbd",
+                                         einsum("jkef,lmef->jklm", t2_1, t2_1), t2_1), ur2), hf.ovvv)
+            + 0.5 * einsum("ilmf,lmaf->ia",
+                           einsum("lmde,ifde->ilmf",
+                                  einsum("cd,lmce->lmde",
+                                         einsum("jkbc,jkbd->cd", ur2, t2_1), t2_1), hf.ovvv), t2_1)
+            - 2 * einsum("ildf,lfad->ia",
+                         einsum("lmde,imef->ildf",
+                                einsum("kmcd,klce->lmde",
+                                       einsum("jkbc,jmbd->kmcd", ur2, t2_1), t2_1), t2_1), hf.ovvv)
+            - 0.5 * einsum("imdf,mdaf->ia",
+                           einsum("lmef,ilde->imdf",
+                                  einsum("jklm,jkef->lmef",
+                                         einsum("jkbc,lmbc->jklm", ur2, t2_1), t2_1), t2_1), hf.ovvv)
             # N^6: O^3V^3 / N^4: O^2V^2
-            + 1 * einsum("ijkl,klja->ia", einsum("klbc,ijbc->ijkl", einsum("lmbd,kcmd->klbc", t2_1, t2sq), ur2), hf.ooov)
-            + 1 * einsum("lm,ilma->ia", einsum("jlbd,jbmd->lm", einsum("jkbc,klcd->jlbd", ur2, t2_1), t2sq), hf.ooov)
-            - 1 * einsum("kl,ilka->ia", einsum("kmbd,lmbd->kl", einsum("jkbc,jcmd->kmbd", ur2, t2sq), t2_1), hf.ooov)
-            - 2 * einsum("ijkb,jkab->ia", einsum("jlbc,ilkc->ijkb", einsum("lmbd,jcmd->jlbc", t2_1, t2sq), hf.ooov), ur2)
-            - 2 * einsum("iklm,klma->ia", einsum("ikcd,lcmd->iklm", einsum("ijbc,jkbd->ikcd", ur2, t2_1), t2sq), hf.ooov)
-            - 2 * einsum("ilmb,lamb->ia", einsum("jlbd,imjd->ilmb", einsum("jkbc,klcd->jlbd", ur2, t2_1), hf.ooov), t2sq)
-            + 2 * einsum("ijlm,lmja->ia", einsum("jlcd,idmc->ijlm", einsum("jkbc,klbd->jlcd", ur2, t2_1), t2sq), hf.ooov)
-            + 2 * einsum("ij,ja->ia", einsum("jkcd,ickd->ij", einsum("klbc,jlbd->jkcd", ur2, t2_1), hf.ovov), t1_2)
-            + 1 * einsum("ilmn,lmna->ia", einsum("lmde,inde->ilmn", einsum("kmcd,klce->lmde", einsum("jkbc,jmbd->kmcd", ur2, t2_1), t2_1), t2_1), hf.ooov)
-            - 2 * einsum("imne,mnae->ia", einsum("lmde,ilnd->imne", einsum("kmcd,klce->lmde", einsum("jkbc,jmbd->kmcd", ur2, t2_1), t2_1), hf.ooov), t2_1)
+            + 1 * einsum("ijkl,klja->ia",
+                         einsum("klbc,ijbc->ijkl",
+                                einsum("lmbd,kcmd->klbc", t2_1, t2sq), ur2), hf.ooov)
+            + 1 * einsum("lm,ilma->ia",
+                         einsum("jlbd,jbmd->lm",
+                                einsum("jkbc,klcd->jlbd", ur2, t2_1), t2sq), hf.ooov)
+            - 1 * einsum("kl,ilka->ia",
+                         einsum("kmbd,lmbd->kl",
+                                einsum("jkbc,jcmd->kmbd", ur2, t2sq), t2_1), hf.ooov)
+            - 2 * einsum("ijkb,jkab->ia",
+                         einsum("jlbc,ilkc->ijkb",
+                                einsum("lmbd,jcmd->jlbc", t2_1, t2sq), hf.ooov), ur2)
+            - 2 * einsum("iklm,klma->ia",
+                         einsum("ikcd,lcmd->iklm",
+                                einsum("ijbc,jkbd->ikcd", ur2, t2_1), t2sq), hf.ooov)
+            - 2 * einsum("ilmb,lamb->ia",
+                         einsum("jlbd,imjd->ilmb",
+                                einsum("jkbc,klcd->jlbd", ur2, t2_1), hf.ooov), t2sq)
+            + 2 * einsum("ijlm,lmja->ia",
+                         einsum("jlcd,idmc->ijlm",
+                                einsum("jkbc,klbd->jlcd", ur2, t2_1), t2sq), hf.ooov)
+            + 2 * einsum("ij,ja->ia",
+                         einsum("jkcd,ickd->ij",
+                                einsum("klbc,jlbd->jkcd", ur2, t2_1), hf.ovov), t1_2)
+            + 1 * einsum("ilmn,lmna->ia",
+                         einsum("lmde,inde->ilmn",
+                                einsum("kmcd,klce->lmde",
+                                       einsum("jkbc,jmbd->kmcd", ur2, t2_1), t2_1), t2_1), hf.ooov)
+            - 2 * einsum("imne,mnae->ia",
+                         einsum("lmde,ilnd->imne",
+                                einsum("kmcd,klce->lmde",
+                                       einsum("jkbc,jmbd->kmcd", ur2, t2_1), t2_1), hf.ooov), t2_1)
             # N^6: O^4V^2 / N^4: O^1V^3
-            - 1 * einsum("ilde,ldae->ia", einsum("ijkl,jekd->ilde", einsum("ijbc,klbc->ijkl", ur2, t2_1), t2sq), hf.ovvv)
-            + 1 / 8 * einsum("ijbc,jabc->ia", einsum("ijkl,klbc->ijbc", einsum("ijde,klde->ijkl", t2_1, t2_1), ur2), t2eri_B)
-            + 1 / 8 * einsum("ijbc,jabc->ia", einsum("ijkl,klbc->ijbc", einsum("ijde,klde->ijkl", ur2, t2_1), t2_1), t2eri_B)
-            + 1 / 8 * einsum("ilbc,labc->ia", einsum("ijkl,jkbc->ilbc", einsum("ilde,jkde->ijkl", ur2, t2_1), t2_2), hf.ovvv)
-            + 1 / 8 * einsum("ilde,lade->ia", einsum("ijkl,jkde->ilde", einsum("ilbc,jkbc->ijkl", t2_1, t2_2), ur2), hf.ovvv)
-            + 1 / 8 * einsum("ijde,jade->ia", einsum("ijkl,klde->ijde", einsum("klbc,ijbc->ijkl", t2_1, t2_2), ur2), hf.ovvv)
-            - 1 / 8 * einsum("df,idaf->ia", einsum("jkde,jkef->df", einsum("jklm,lmde->jkde", einsum("jkbc,lmbc->jklm", ur2, t2_1), t2_1), t2_1), hf.ovvv)
-            + 1 / 8 * einsum("cd,icad->ia", einsum("lmbc,lmbd->cd", einsum("jklm,jkbc->lmbc", einsum("jkef,lmef->jklm", t2_1, t2_1), ur2), t2_1), hf.ovvv)
+            - 1 * einsum("ilde,ldae->ia",
+                         einsum("ijkl,jekd->ilde",
+                                einsum("ijbc,klbc->ijkl", ur2, t2_1), t2sq), hf.ovvv)
+            + 1 / 8 * einsum("ijbc,jabc->ia",
+                             einsum("ijkl,klbc->ijbc",
+                                    einsum("ijde,klde->ijkl", t2_1, t2_1), ur2), t2eri_B)
+            + 1 / 8 * einsum("ijbc,jabc->ia",
+                             einsum("ijkl,klbc->ijbc",
+                                    einsum("ijde,klde->ijkl", ur2, t2_1), t2_1), t2eri_B)
+            + 1 / 8 * einsum("ilbc,labc->ia",
+                             einsum("ijkl,jkbc->ilbc",
+                                    einsum("ilde,jkde->ijkl", ur2, t2_1), t2_2), hf.ovvv)
+            + 1 / 8 * einsum("ilde,lade->ia",
+                             einsum("ijkl,jkde->ilde",
+                                    einsum("ilbc,jkbc->ijkl", t2_1, t2_2), ur2), hf.ovvv)
+            + 1 / 8 * einsum("ijde,jade->ia",
+                             einsum("ijkl,klde->ijde",
+                                    einsum("klbc,ijbc->ijkl", t2_1, t2_2), ur2), hf.ovvv)
+            - 1 / 8 * einsum("df,idaf->ia",
+                             einsum("jkde,jkef->df",
+                                    einsum("jklm,lmde->jkde",
+                                           einsum("jkbc,lmbc->jklm", ur2, t2_1), t2_1), t2_1), hf.ovvv)
+            + 1 / 8 * einsum("cd,icad->ia",
+                             einsum("lmbc,lmbd->cd",
+                                    einsum("jklm,jkbc->lmbc",
+                                           einsum("jkef,lmef->jklm", t2_1, t2_1), ur2), t2_1), hf.ovvv)
             # N^6: O^4V^2 / N^4: O^2V^2
-            + 1 * einsum("iklc,klac->ia", einsum("jkib,jblc->iklc", t2eri_A, t2sq), ur2)
-            + 1 * einsum("iklc,kalc->ia", einsum("jlbc,jkib->iklc", ur2, t2eri_A), t2sq)
-            - 1 * einsum("iklb,klab->ia", einsum("jkbc,jilc->iklb", t2_2, t2eri_2), ur2)
-            + 2 * einsum("ijlb,jlab->ia", einsum("jkbc,iklc->ijlb", t2_3, hf.ooov), ur2)
-            - 0.5 * einsum("ijkl,jkla->ia", einsum("ilbc,jkbc->ijkl", ur2, t2_3), hf.ooov)
-            + 1 / 8 * einsum("ijkl,jkla->ia", einsum("ilbc,jkbc->ijkl", ur2, t2_2), t2eri_1)
-            + 1 * einsum("jb,ijab->ia", einsum("jklm,klmb->jb", einsum("jmcd,klcd->jklm", t2_1, t2_1), t2eri_2), ur2)
-            + 1 * einsum("iklc,klac->ia", einsum("jkld,icjd->iklc", einsum("klbd,jb->jkld", t2_1, t1_2), hf.ovov), ur2)
-            + 1 * einsum("ilmd,lmad->ia", einsum("iklb,kmbd->ilmd", einsum("jkbc,jlic->iklb", t2_2, hf.ooov), t2_1), ur2)
-            + 1 * einsum("ijlc,jlac->ia", einsum("iklb,jkbc->ijlc", einsum("kmbd,lmid->iklb", ur2, hf.ooov), t2_2), t2_1)
-            + 1 * einsum("iklb,kalb->ia", einsum("ijkl,jb->iklb", einsum("ikcd,jlcd->ijkl", ur2, t2_1), t1_2), hf.ovov)
-            - 1 * einsum("ijkl,klja->ia", einsum("ijkm,lm->ijkl", einsum("ijbc,kmbc->ijkm", ur2, t2_1), p0_2_oo), hf.ooov)
-            - 1 * einsum("ikld,kdla->ia", einsum("jklm,imjd->ikld", einsum("jkbc,lmbc->jklm", ur2, t2_1), hf.ooov), t2sq)
-            - 1 * einsum("ijkb,jkab->ia", einsum("ikmd,jmbd->ijkb", einsum("lmcd,klic->ikmd", ur2, hf.ooov), t2_1), t2_2)
-            - 2 * einsum("ijkb,jkab->ia", einsum("ikld,jlbd->ijkb", einsum("ilkc,cd->ikld", hf.ooov, p0_2_vv), t2_1), ur2)
-            + 2 * einsum("ijkb,jkab->ia", einsum("iklc,jlbc->ijkb", einsum("ilmd,kdmc->iklc", hf.ooov, t2sq), t2_1), ur2)
-            + 2 * einsum("ijkb,jkab->ia", einsum("ikmc,jmbc->ijkb", einsum("ilkc,lm->ikmc", hf.ooov, p0_2_oo), t2_1), ur2)
-            + 2 * einsum("iklc,klac->ia", einsum("ijkd,jlcd->iklc", einsum("jb,ibkd->ijkd", t1_2, hf.ovov), t2_1), ur2)
-            + 2 * einsum("ijlc,jalc->ia", einsum("jkld,ikcd->ijlc", einsum("klbd,jb->jkld", t2_1, t1_2), ur2), hf.ovov)
-            + 2 * einsum("iklc,kalc->ia", einsum("ijld,jkcd->iklc", einsum("jlbd,ib->ijld", t2_1, t1_2), ur2), hf.ovov)
-            - 0.5 * einsum("ij,ja->ia", einsum("jklm,imkl->ij", einsum("klbc,jmbc->jklm", ur2, t2_1), hf.oooo), t1_2)
-            - 1 / 8 * einsum("ilmb,lmab->ia", einsum("jklm,jkib->ilmb", einsum("jkcd,lmcd->jklm", t2_1, t2_1), t2eri_A), ur2)
-            - 1 / 8 * einsum("ilmb,lmab->ia", einsum("jklm,jkib->ilmb", einsum("jkcd,lmcd->jklm", ur2, t2_1), t2eri_A), t2_1)
-            + 1 / 8 * einsum("ilmd,lmad->ia", einsum("jklm,jkid->ilmd", einsum("lmbc,jkbc->jklm", t2_1, t2_2), hf.ooov), ur2)
-            + 1 / 8 * einsum("ijkd,jkad->ia", einsum("jklm,lmid->ijkd", einsum("lmbc,jkbc->jklm", ur2, t2_2), hf.ooov), t2_1)
-            + 1 / 8 * einsum("ijkb,jkab->ia", einsum("jklm,lmib->ijkb", einsum("lmcd,jkcd->jklm", ur2, t2_1), hf.ooov), t2_2)
-            + 0.5 * einsum("ijkb,jkab->ia", einsum("jlbc,ilkc->ijkb", einsum("jlmn,mnbc->jlbc", einsum("jlde,mnde->jlmn", t2_1, t2_1), t2_1), hf.ooov), ur2)
-            + 0.5 * einsum("ilmn,lmna->ia", einsum("jkln,ijkm->ilmn", einsum("jlde,knde->jkln", t2_1, t2_1), einsum("ijbc,kmbc->ijkm", ur2, t2_1)), hf.ooov)
-            + 0.5 * einsum("ilmn,lmna->ia", einsum("ikmn,kl->ilmn", einsum("inde,kmde->ikmn", t2_1, t2_1), einsum("jkbc,jlbc->kl", ur2, t2_1)), hf.ooov)
-            + 0.5 * einsum("ijmn,mnja->ia", einsum("iklm,jkln->ijmn", einsum("ilde,kmde->iklm", t2_1, t2_1), einsum("jkbc,lnbc->jkln", ur2, t2_1)), hf.ooov)
-            - 1 * einsum("ijkb,jkab->ia", einsum("iklc,jlbc->ijkb", einsum("klmn,imnc->iklc", einsum("kmde,lnde->klmn", t2_1, t2_1), hf.ooov), t2_1), ur2)
-            - 0.5 * einsum("ilmd,lmad->ia", einsum("mnde,inle->ilmd", einsum("jkmn,jkde->mnde", einsum("jkbc,mnbc->jkmn", ur2, t2_1), t2_1), hf.ooov), t2_1)
-            - 1 / 8 * einsum("ln,inla->ia", einsum("jklm,jkmn->ln", einsum("jkde,lmde->jklm", t2_1, t2_1), einsum("jkbc,mnbc->jkmn", ur2, t2_1)), hf.ooov)
-            + 1 / 8 * einsum("kl,ilka->ia", einsum("jlmn,jkmn->kl", einsum("jlde,mnde->jlmn", t2_1, t2_1), einsum("jkbc,mnbc->jkmn", ur2, t2_1)), hf.ooov)
+            + 1 * einsum("iklc,klac->ia",
+                         einsum("jkib,jblc->iklc", t2eri_A, t2sq), ur2)
+            + 1 * einsum("iklc,kalc->ia",
+                         einsum("jlbc,jkib->iklc", ur2, t2eri_A), t2sq)
+            - 1 * einsum("iklb,klab->ia",
+                         einsum("jkbc,jilc->iklb", t2_2, t2eri_2), ur2)
+            + 2 * einsum("ijlb,jlab->ia",
+                         einsum("jkbc,iklc->ijlb", t2_3, hf.ooov), ur2)
+            - 0.5 * einsum("ijkl,jkla->ia",
+                           einsum("ilbc,jkbc->ijkl", ur2, t2_3), hf.ooov)
+            + 1 / 8 * einsum("ijkl,jkla->ia",
+                             einsum("ilbc,jkbc->ijkl", ur2, t2_2), t2eri_1)
+            + 1 * einsum("jb,ijab->ia",
+                         einsum("jklm,klmb->jb",
+                                einsum("jmcd,klcd->jklm", t2_1, t2_1), t2eri_2), ur2)
+            + 1 * einsum("iklc,klac->ia",
+                         einsum("jkld,icjd->iklc",
+                                einsum("klbd,jb->jkld", t2_1, t1_2), hf.ovov), ur2)
+            + 1 * einsum("ilmd,lmad->ia",
+                         einsum("iklb,kmbd->ilmd",
+                                einsum("jkbc,jlic->iklb", t2_2, hf.ooov), t2_1), ur2)
+            + 1 * einsum("ijlc,jlac->ia",
+                         einsum("iklb,jkbc->ijlc",
+                                einsum("kmbd,lmid->iklb", ur2, hf.ooov), t2_2), t2_1)
+            + 1 * einsum("iklb,kalb->ia",
+                         einsum("ijkl,jb->iklb",
+                                einsum("ikcd,jlcd->ijkl", ur2, t2_1), t1_2), hf.ovov)
+            - 1 * einsum("ijkl,klja->ia",
+                         einsum("ijkm,lm->ijkl",
+                                einsum("ijbc,kmbc->ijkm", ur2, t2_1), p0_2_oo), hf.ooov)
+            - 1 * einsum("ikld,kdla->ia",
+                         einsum("jklm,imjd->ikld",
+                                einsum("jkbc,lmbc->jklm", ur2, t2_1), hf.ooov), t2sq)
+            - 1 * einsum("ijkb,jkab->ia",
+                         einsum("ikmd,jmbd->ijkb",
+                                einsum("lmcd,klic->ikmd", ur2, hf.ooov), t2_1), t2_2)
+            - 2 * einsum("ijkb,jkab->ia",
+                         einsum("ikld,jlbd->ijkb",
+                                einsum("ilkc,cd->ikld", hf.ooov, p0_2_vv), t2_1), ur2)
+            + 2 * einsum("ijkb,jkab->ia",
+                         einsum("iklc,jlbc->ijkb",
+                                einsum("ilmd,kdmc->iklc", hf.ooov, t2sq), t2_1), ur2)
+            + 2 * einsum("ijkb,jkab->ia",
+                         einsum("ikmc,jmbc->ijkb",
+                                einsum("ilkc,lm->ikmc", hf.ooov, p0_2_oo), t2_1), ur2)
+            + 2 * einsum("iklc,klac->ia",
+                         einsum("ijkd,jlcd->iklc",
+                                einsum("jb,ibkd->ijkd", t1_2, hf.ovov), t2_1), ur2)
+            + 2 * einsum("ijlc,jalc->ia",
+                         einsum("jkld,ikcd->ijlc",
+                                einsum("klbd,jb->jkld", t2_1, t1_2), ur2), hf.ovov)
+            + 2 * einsum("iklc,kalc->ia",
+                         einsum("ijld,jkcd->iklc",
+                                einsum("jlbd,ib->ijld", t2_1, t1_2), ur2), hf.ovov)
+            - 0.5 * einsum("ij,ja->ia",
+                           einsum("jklm,imkl->ij",
+                                  einsum("klbc,jmbc->jklm", ur2, t2_1), hf.oooo), t1_2)
+            - 1 / 8 * einsum("ilmb,lmab->ia",
+                             einsum("jklm,jkib->ilmb",
+                                    einsum("jkcd,lmcd->jklm", t2_1, t2_1), t2eri_A), ur2)
+            - 1 / 8 * einsum("ilmb,lmab->ia",
+                             einsum("jklm,jkib->ilmb",
+                                    einsum("jkcd,lmcd->jklm", ur2, t2_1), t2eri_A), t2_1)
+            + 1 / 8 * einsum("ilmd,lmad->ia",
+                             einsum("jklm,jkid->ilmd",
+                                    einsum("lmbc,jkbc->jklm", t2_1, t2_2), hf.ooov), ur2)
+            + 1 / 8 * einsum("ijkd,jkad->ia",
+                             einsum("jklm,lmid->ijkd",
+                                    einsum("lmbc,jkbc->jklm", ur2, t2_2), hf.ooov), t2_1)
+            + 1 / 8 * einsum("ijkb,jkab->ia",
+                             einsum("jklm,lmib->ijkb",
+                                    einsum("lmcd,jkcd->jklm", ur2, t2_1), hf.ooov), t2_2)
+            + 0.5 * einsum("ijkb,jkab->ia",
+                           einsum("jlbc,ilkc->ijkb",
+                                  einsum("jlmn,mnbc->jlbc",
+                                         einsum("jlde,mnde->jlmn", t2_1, t2_1), t2_1), hf.ooov), ur2)
+            + 0.5 * einsum("ilmn,lmna->ia",
+                           einsum("jkln,ijkm->ilmn",
+                                  einsum("jlde,knde->jkln", t2_1, t2_1),
+                                         einsum("ijbc,kmbc->ijkm", ur2, t2_1)), hf.ooov)
+            + 0.5 * einsum("ilmn,lmna->ia",
+                           einsum("ikmn,kl->ilmn",
+                                  einsum("inde,kmde->ikmn", t2_1, t2_1),
+                                         einsum("jkbc,jlbc->kl", ur2, t2_1)), hf.ooov)
+            + 0.5 * einsum("ijmn,mnja->ia",
+                           einsum("iklm,jkln->ijmn",
+                                  einsum("ilde,kmde->iklm", t2_1, t2_1),
+                                         einsum("jkbc,lnbc->jkln", ur2, t2_1)), hf.ooov)
+            - 1 * einsum("ijkb,jkab->ia",
+                         einsum("iklc,jlbc->ijkb",
+                                einsum("klmn,imnc->iklc",
+                                       einsum("kmde,lnde->klmn", t2_1, t2_1), hf.ooov), t2_1), ur2)
+            - 0.5 * einsum("ilmd,lmad->ia",
+                           einsum("mnde,inle->ilmd",
+                                  einsum("jkmn,jkde->mnde",
+                                         einsum("jkbc,mnbc->jkmn", ur2, t2_1), t2_1), hf.ooov), t2_1)
+            - 1 / 8 * einsum("ln,inla->ia",
+                             einsum("jklm,jkmn->ln",
+                                    einsum("jkde,lmde->jklm", t2_1, t2_1),
+                                           einsum("jkbc,mnbc->jkmn", ur2, t2_1)), hf.ooov)
+            + 1 / 8 * einsum("kl,ilka->ia",
+                             einsum("jlmn,jkmn->kl",
+                                    einsum("jlde,mnde->jlmn", t2_1, t2_1),
+                                           einsum("jkbc,mnbc->jkmn", ur2, t2_1)), hf.ooov)
             # N^6: O^5V^1 / N^4: O^2V^2
-            - 2 * einsum("iklc,klac->ia", einsum("jkmc,imjl->iklc", einsum("kmbc,jb->jkmc", t2_1, t1_2), hf.oooo), ur2)
+            - 2 * einsum("iklc,klac->ia",
+                         einsum("jkmc,imjl->iklc",
+                                einsum("kmbc,jb->jkmc", t2_1, t1_2), hf.oooo), ur2)
             # N^5: O^1V^4 / N^4: V^4
-            - 1 * einsum("ibcd,abcd->ia", einsum("ijcd,jb->ibcd", ur2, p0_3_ov), hf.vvvv)
+            - 1 * einsum("ibcd,abcd->ia",
+                         einsum("ijcd,jb->ibcd", ur2, p0_3_ov), hf.vvvv)
             # N^5: O^2V^3 / N^4: V^4
-            + 1 * einsum("ab,ib->ia", einsum("de,aebd->ab", einsum("jkcd,jkce->de", ur2, t2_1), hf.vvvv), t1_2)
+            + 1 * einsum("ab,ib->ia",
+                         einsum("de,aebd->ab",
+                                einsum("jkcd,jkce->de", ur2, t2_1), hf.vvvv), t1_2)
             # N^5: O^2V^3 / N^4: O^1V^3
-            + 1 * einsum("jb,ijab->ia", einsum("kdbc,jdkc->jb", t2eri_6, t2sq), ur2)
-            + 0.5 * einsum("ijbc,jabc->ia", einsum("ikbc,jk->ijbc", ur2, p0_3_oo), hf.ovvv)
-            + 0.5 * einsum("ijbc,jabc->ia", einsum("ikbc,jk->ijbc", ur2, p0_2_oo), t2eri_B)
-            + 0.5 * einsum("ib,ab->ia", einsum("ijcd,jbcd->ib", ur2, hf.ovvv), p0_3_vv)
-            + 0.5 * einsum("ib,ab->ia", einsum("ijcd,jbcd->ib", ur2, t2eri_B), p0_2_vv)
-            + 0.5 * einsum("kb,iakb->ia", einsum("jkcd,jbcd->kb", ur2, t2eri_B), t2sq)
-            - 1 * einsum("ijbc,jabc->ia", einsum("ijbd,cd->ijbc", ur2, p0_2_vv), t2eri_B)
-            - 1 * einsum("ijbd,jabd->ia", einsum("ijcd,bc->ijbd", ur2, p0_3_vv), hf.ovvv)
-            - 1 * einsum("bd,idab->ia", einsum("jkcd,jkbc->bd", ur2, t2_3), hf.ovvv)
-            - 2 * einsum("jb,ijab->ia", einsum("jdkc,kdbc->jb", t2sq, t2eri_7), ur2)
-            - 0.5 * einsum("cd,idca->ia", einsum("jkbd,jkbc->cd", ur2, t2_2), t2eri_7)
-            - 0.25 * einsum("cd,idac->ia", einsum("jkbd,jkbc->cd", ur2, t2_2), t2eri_6)
-            + 1 * einsum("jb,ijab->ia", einsum("ke,jbke->jb", einsum("klcd,lecd->ke", t2_1, hf.ovvv), t2sq), ur2)
-            + 1 * einsum("le,ilae->ia", einsum("kb,klbe->le", einsum("jkcd,jbcd->kb", t2_1, t2eri_B), t2_1), ur2)
-            + 1 * einsum("ilde,lead->ia", einsum("kl,iekd->ilde", einsum("jkbc,jlbc->kl", ur2, t2_1), t2sq), hf.ovvv)
-            + 1 * einsum("ilde,lead->ia", einsum("cd,ielc->ilde", einsum("jkbc,jkbd->cd", ur2, t2_1), t2sq), hf.ovvv)
-            + 0.5 * einsum("ld,ilad->ia", einsum("ce,ledc->ld", einsum("jkbc,jkbe->ce", ur2, t2_1), t2eri_7), t2_1)
-            + 0.5 * einsum("cd,icad->ia", einsum("jkce,jkde->cd", einsum("jkbc,be->jkce", ur2, p0_2_vv), t2_1), hf.ovvv)
-            + 0.5 * einsum("kb,ikab->ia", einsum("jc,jkbc->kb", einsum("jlde,lcde->jc", ur2, hf.ovvv), t2_2), t2_1)
-            - 1 * einsum("jb,ijab->ia", einsum("jc,bc->jb", einsum("jkde,kcde->jc", t2_1, hf.ovvv), p0_2_vv), ur2)
-            - 1 * einsum("cd,icad->ia", einsum("klbc,klbd->cd", einsum("jkbc,jl->klbc", ur2, p0_2_oo), t2_1), hf.ovvv)
-            - 0.5 * einsum("de,iead->ia", einsum("cd,ce->de", einsum("jkbc,jkbd->cd", ur2, t2_1), p0_2_vv), hf.ovvv)
-            - 0.5 * einsum("cd,icad->ia", einsum("ce,de->cd", einsum("jkbc,jkbe->ce", ur2, t2_1), p0_2_vv), hf.ovvv)
-            - 0.5 * einsum("ie,ae->ia", einsum("bd,ibde->ie", einsum("jkbc,jkcd->bd", ur2, t2_1), hf.ovvv), p0_2_vv)
-            - 0.5 * einsum("la,il->ia", einsum("bd,lbad->la", einsum("jkbc,jkcd->bd", ur2, t2_1), hf.ovvv), p0_2_oo)
-            - 0.5 * einsum("ijbc,jabc->ia", einsum("be,ijce->ijbc", einsum("klbd,klde->be", ur2, t2_1), t2_1), t2eri_B)
-            - 0.5 * einsum("jb,ijab->ia", einsum("kd,jkbd->jb", einsum("klce,ldce->kd", ur2, hf.ovvv), t2_1), t2_2)
-            - 0.5 * einsum("ijce,jace->ia", einsum("be,ijbc->ijce", einsum("klde,klbd->be", ur2, t2_1), t2_2), hf.ovvv)
-            - 0.25 * einsum("ja,ij->ia", einsum("jkbc,kabc->ja", t2_2, hf.ovvv), einsum("ilde,jlde->ij", ur2, t2_1))
-            - 0.25 * einsum("ikbc,kabc->ia", einsum("jk,ijbc->ikbc", einsum("klde,jlde->jk", ur2, t2_1), t2_2), hf.ovvv)
-            + 0.25 * einsum("ka,ik->ia", einsum("klde,lade->ka", t2_1, hf.ovvv), einsum("ijbc,jkbc->ik", ur2, t2_2))
-            + 0.25 * einsum("ka,ik->ia", einsum("jkbc,jabc->ka", t2_1, t2eri_B), einsum("ilde,klde->ik", ur2, t2_1))
-            + 0.25 * einsum("ijbc,jabc->ia", einsum("jl,ilbc->ijbc", einsum("jkde,klde->jl", ur2, t2_1), t2_1), t2eri_B)
-            - 0.25 * einsum("ef,ifae->ia", einsum("lmde,lmdf->ef", einsum("cd,lmce->lmde", einsum("jkbc,jkbd->cd", ur2, t2_1), t2_1), t2_1), hf.ovvv)
+            + 1 * einsum("jb,ijab->ia",
+                         einsum("kdbc,jdkc->jb", t2eri_6, t2sq), ur2)
+            + 0.5 * einsum("ijbc,jabc->ia",
+                           einsum("ikbc,jk->ijbc", ur2, p0_3_oo), hf.ovvv)
+            + 0.5 * einsum("ijbc,jabc->ia",
+                           einsum("ikbc,jk->ijbc", ur2, p0_2_oo), t2eri_B)
+            + 0.5 * einsum("ib,ab->ia",
+                           einsum("ijcd,jbcd->ib", ur2, hf.ovvv), p0_3_vv)
+            + 0.5 * einsum("ib,ab->ia",
+                           einsum("ijcd,jbcd->ib", ur2, t2eri_B), p0_2_vv)
+            + 0.5 * einsum("kb,iakb->ia",
+                           einsum("jkcd,jbcd->kb", ur2, t2eri_B), t2sq)
+            - 1 * einsum("ijbc,jabc->ia",
+                         einsum("ijbd,cd->ijbc", ur2, p0_2_vv), t2eri_B)
+            - 1 * einsum("ijbd,jabd->ia",
+                         einsum("ijcd,bc->ijbd", ur2, p0_3_vv), hf.ovvv)
+            - 1 * einsum("bd,idab->ia",
+                         einsum("jkcd,jkbc->bd", ur2, t2_3), hf.ovvv)
+            - 2 * einsum("jb,ijab->ia",
+                         einsum("jdkc,kdbc->jb", t2sq, t2eri_7), ur2)
+            - 0.5 * einsum("cd,idca->ia",
+                           einsum("jkbd,jkbc->cd", ur2, t2_2), t2eri_7)
+            - 0.25 * einsum("cd,idac->ia",
+                            einsum("jkbd,jkbc->cd", ur2, t2_2), t2eri_6)
+            + 1 * einsum("jb,ijab->ia",
+                         einsum("ke,jbke->jb",
+                                einsum("klcd,lecd->ke", t2_1, hf.ovvv), t2sq), ur2)
+            + 1 * einsum("le,ilae->ia",
+                         einsum("kb,klbe->le",
+                                einsum("jkcd,jbcd->kb", t2_1, t2eri_B), t2_1), ur2)
+            + 1 * einsum("ilde,lead->ia",
+                         einsum("kl,iekd->ilde",
+                                einsum("jkbc,jlbc->kl", ur2, t2_1), t2sq), hf.ovvv)
+            + 1 * einsum("ilde,lead->ia",
+                         einsum("cd,ielc->ilde",
+                                einsum("jkbc,jkbd->cd", ur2, t2_1), t2sq), hf.ovvv)
+            + 0.5 * einsum("ld,ilad->ia",
+                           einsum("ce,ledc->ld",
+                                  einsum("jkbc,jkbe->ce", ur2, t2_1), t2eri_7), t2_1)
+            + 0.5 * einsum("cd,icad->ia",
+                           einsum("jkce,jkde->cd",
+                                  einsum("jkbc,be->jkce", ur2, p0_2_vv), t2_1), hf.ovvv)
+            + 0.5 * einsum("kb,ikab->ia",
+                           einsum("jc,jkbc->kb",
+                                  einsum("jlde,lcde->jc", ur2, hf.ovvv), t2_2), t2_1)
+            - 1 * einsum("jb,ijab->ia",
+                         einsum("jc,bc->jb",
+                                einsum("jkde,kcde->jc", t2_1, hf.ovvv), p0_2_vv), ur2)
+            - 1 * einsum("cd,icad->ia",
+                         einsum("klbc,klbd->cd",
+                                einsum("jkbc,jl->klbc", ur2, p0_2_oo), t2_1), hf.ovvv)
+            - 0.5 * einsum("de,iead->ia",
+                           einsum("cd,ce->de",
+                                  einsum("jkbc,jkbd->cd", ur2, t2_1), p0_2_vv), hf.ovvv)
+            - 0.5 * einsum("cd,icad->ia",
+                           einsum("ce,de->cd",
+                                  einsum("jkbc,jkbe->ce", ur2, t2_1), p0_2_vv), hf.ovvv)
+            - 0.5 * einsum("ie,ae->ia",
+                           einsum("bd,ibde->ie",
+                                  einsum("jkbc,jkcd->bd", ur2, t2_1), hf.ovvv), p0_2_vv)
+            - 0.5 * einsum("la,il->ia",
+                           einsum("bd,lbad->la",
+                                  einsum("jkbc,jkcd->bd", ur2, t2_1), hf.ovvv), p0_2_oo)
+            - 0.5 * einsum("ijbc,jabc->ia",
+                           einsum("be,ijce->ijbc",
+                                  einsum("klbd,klde->be", ur2, t2_1), t2_1), t2eri_B)
+            - 0.5 * einsum("jb,ijab->ia",
+                           einsum("kd,jkbd->jb",
+                                  einsum("klce,ldce->kd", ur2, hf.ovvv), t2_1), t2_2)
+            - 0.5 * einsum("ijce,jace->ia",
+                           einsum("be,ijbc->ijce",
+                                  einsum("klde,klbd->be", ur2, t2_1), t2_2), hf.ovvv)
+            - 0.25 * einsum("ja,ij->ia",
+                            einsum("jkbc,kabc->ja", t2_2, hf.ovvv),
+                                   einsum("ilde,jlde->ij", ur2, t2_1))
+            - 0.25 * einsum("ikbc,kabc->ia",
+                            einsum("jk,ijbc->ikbc",
+                                   einsum("klde,jlde->jk", ur2, t2_1), t2_2), hf.ovvv)
+            + 0.25 * einsum("ka,ik->ia",
+                            einsum("klde,lade->ka", t2_1, hf.ovvv),
+                                   einsum("ijbc,jkbc->ik", ur2, t2_2))
+            + 0.25 * einsum("ka,ik->ia",
+                            einsum("jkbc,jabc->ka", t2_1, t2eri_B),
+                                   einsum("ilde,klde->ik", ur2, t2_1))
+            + 0.25 * einsum("ijbc,jabc->ia",
+                            einsum("jl,ilbc->ijbc",
+                                   einsum("jkde,klde->jl", ur2, t2_1), t2_1), t2eri_B)
+            - 0.25 * einsum("ef,ifae->ia",
+                            einsum("lmde,lmdf->ef",
+                                   einsum("cd,lmce->lmde",
+                                          einsum("jkbc,jkbd->cd", ur2, t2_1), t2_1), t2_1), hf.ovvv)
             # N^5: O^2V^3 / N^4: O^2V^2
-            + 1 * einsum("ij,ja->ia", einsum("bd,ibjd->ij", einsum("klbc,klcd->bd", ur2, t2_1), hf.ovov), t1_2)
-            - 1 * einsum("kl,ilka->ia", einsum("jkbd,jlbd->kl", einsum("jkbc,cd->jkbd", ur2, p0_2_vv), t2_1), hf.ooov)
-            - 1 * einsum("ilmb,lamb->ia", einsum("bd,imld->ilmb", einsum("jkbc,jkcd->bd", ur2, t2_1), hf.ooov), t2sq)
-            - 0.5 * einsum("lm,ilma->ia", einsum("cd,lcmd->lm", einsum("jkbc,jkbd->cd", ur2, t2_1), t2sq), hf.ooov)
-            - 0.25 * einsum("ijkd,jkad->ia", einsum("bd,jkib->ijkd", einsum("lmbc,lmcd->bd", ur2, t2_1), t2eri_A), t2_1)
-            - 0.25 * einsum("ijkb,jkab->ia", einsum("bc,jkic->ijkb", einsum("lmcd,lmbd->bc", ur2, t2_1), hf.ooov), t2_2)
+            + 1 * einsum("ij,ja->ia",
+                         einsum("bd,ibjd->ij",
+                                einsum("klbc,klcd->bd", ur2, t2_1), hf.ovov), t1_2)
+            - 1 * einsum("kl,ilka->ia",
+                         einsum("jkbd,jlbd->kl",
+                                einsum("jkbc,cd->jkbd", ur2, p0_2_vv), t2_1), hf.ooov)
+            - 1 * einsum("ilmb,lamb->ia",
+                         einsum("bd,imld->ilmb",
+                                einsum("jkbc,jkcd->bd", ur2, t2_1), hf.ooov), t2sq)
+            - 0.5 * einsum("lm,ilma->ia",
+                           einsum("cd,lcmd->lm",
+                                  einsum("jkbc,jkbd->cd", ur2, t2_1), t2sq), hf.ooov)
+            - 0.25 * einsum("ijkd,jkad->ia",
+                            einsum("bd,jkib->ijkd",
+                                   einsum("lmbc,lmcd->bd", ur2, t2_1), t2eri_A), t2_1)
+            - 0.25 * einsum("ijkb,jkab->ia",
+                            einsum("bc,jkic->ijkb",
+                                   einsum("lmcd,lmbd->bc", ur2, t2_1), hf.ooov), t2_2)
             # N^5: O^3V^2 / N^4: O^1V^3
-            + 1 * einsum("ijkb,jkab->ia", einsum("ic,jkbc->ijkb", einsum("iecd,de->ic", hf.ovvv, p0_2_vv), t2_1), ur2)
-            + 1 * einsum("ka,ik->ia", einsum("kead,de->ka", hf.ovvv, p0_2_vv), einsum("ijbc,jkbc->ik", ur2, t2_1))
-            - 0.5 * einsum("de,iead->ia", einsum("kl,kdle->de", einsum("jkbc,jlbc->kl", ur2, t2_1), t2sq), hf.ovvv)
+            + 1 * einsum("ijkb,jkab->ia",
+                         einsum("ic,jkbc->ijkb",
+                                einsum("iecd,de->ic", hf.ovvv, p0_2_vv), t2_1), ur2)
+            + 1 * einsum("ka,ik->ia",
+                         einsum("kead,de->ka", hf.ovvv, p0_2_vv),
+                                einsum("ijbc,jkbc->ik", ur2, t2_1))
+            - 0.5 * einsum("de,iead->ia",
+                           einsum("kl,kdle->de",
+                                  einsum("jkbc,jlbc->kl", ur2, t2_1), t2sq), hf.ovvv)
             # N^5: O^3V^2 / N^4: O^2V^2
-            + 1 * einsum("jb,ijab->ia", einsum("jklc,kclb->jb", t2eri_1, t2sq), ur2)
-            + 1 * einsum("iklb,klab->ia", einsum("jlib,jk->iklb", hf.ooov, p0_3_oo), ur2)
-            + 0.5 * einsum("la,il->ia", einsum("jkab,jklb->la", ur2, t2eri_A), p0_2_oo)
-            + 0.5 * einsum("ijkc,jkac->ia", einsum("bc,jkib->ijkc", p0_2_vv, t2eri_A), ur2)
-            - 1 * einsum("ijlb,jlab->ia", einsum("kl,jkib->ijlb", p0_2_oo, t2eri_A), ur2)
-            - 1 * einsum("jkla,ijkl->ia", einsum("klab,jb->jkla", ur2, p0_3_ov), hf.oooo)
-            - 1 * einsum("jl,ijla->ia", einsum("klbc,jkbc->jl", ur2, t2_3), hf.ooov)
-            - 2 * einsum("ijkc,jkac->ia", einsum("ickb,jb->ijkc", hf.ovov, p0_3_ov), ur2)
-            - 2 * einsum("ijkc,jcka->ia", einsum("ikbc,jb->ijkc", ur2, p0_3_ov), hf.ovov)
-            + 2 * einsum("jb,ijab->ia", einsum("kclb,jklc->jb", t2sq, t2eri_2), ur2)
-            - 0.5 * einsum("ja,ij->ia", einsum("klab,kljb->ja", ur2, hf.ooov), p0_3_oo)
-            - 0.5 * einsum("ijkc,jkac->ia", einsum("jkib,bc->ijkc", hf.ooov, p0_3_vv), ur2)
-            - 0.5 * einsum("lc,ialc->ia", einsum("jkbc,jklb->lc", ur2, t2eri_A), t2sq)
-            - 0.5 * einsum("jl,jila->ia", einsum("klbc,jkbc->jl", ur2, t2_2), t2eri_2)
-            - 0.25 * einsum("kl,ikla->ia", einsum("jlbc,jkbc->kl", ur2, t2_2), t2eri_1)
-            + 1 * einsum("jb,ijab->ia", einsum("kb,jk->jb", einsum("lmbc,lmkc->kb", t2_1, hf.ooov), p0_2_oo), ur2)
-            + 1 * einsum("jb,ijab->ia", einsum("mc,jbmc->jb", einsum("klcd,klmd->mc", t2_1, hf.ooov), t2sq), ur2)
-            + 1 * einsum("ikld,klad->ia", einsum("ic,klcd->ikld", einsum("jb,ibjc->ic", t1_2, hf.ovov), t2_1), ur2)
-            + 1 * einsum("ij,ja->ia", einsum("lm,imjl->ij", einsum("klbc,kmbc->lm", ur2, t2_1), hf.oooo), t1_2)
-            + 1 * einsum("ka,ik->ia", einsum("jb,jakb->ka", t1_2, hf.ovov), einsum("ilcd,klcd->ik", ur2, t2_1))
-            + 1 * einsum("ab,ib->ia", einsum("jl,jalb->ab", einsum("jkcd,klcd->jl", ur2, t2_1), hf.ovov), t1_2)
-            + 0.5 * einsum("lm,ilma->ia", einsum("kl,km->lm", einsum("jkbc,jlbc->kl", ur2, t2_1), p0_2_oo), hf.ooov)
-            + 0.5 * einsum("kl,ilka->ia", einsum("km,lm->kl", einsum("jkbc,jmbc->km", ur2, t2_1), p0_2_oo), hf.ooov)
-            + 0.5 * einsum("id,ad->ia", einsum("jl,iljd->id", einsum("jkbc,klbc->jl", ur2, t2_1), hf.ooov), p0_2_vv)
-            + 0.5 * einsum("ma,im->ia", einsum("jl,lmja->ma", einsum("jkbc,klbc->jl", ur2, t2_1), hf.ooov), p0_2_oo)
-            + 0.5 * einsum("jc,ijac->ia", einsum("kb,jkbc->jc", einsum("lmbd,lmkd->kb", ur2, hf.ooov), t2_2), t2_1)
-            - 1 * einsum("ijkb,jkab->ia", einsum("ic,jkbc->ijkb", einsum("ilmc,lm->ic", hf.ooov, p0_2_oo), t2_1), ur2)
-            - 1 * einsum("ik,ka->ia", einsum("klcd,ilcd->ik", t2_1, hf.oovv), einsum("jkab,jb->ka", ur2, t1_2))
-            - 1 * einsum("md,imad->ia", einsum("lc,lmcd->md", einsum("jkbc,jklb->lc", t2_1, t2eri_A), t2_1), ur2)
-            - 1 * einsum("ka,ik->ia", einsum("klma,lm->ka", hf.ooov, p0_2_oo), einsum("ijbc,jkbc->ik", ur2, t2_1))
-            - 1 * einsum("ikld,klad->ia", einsum("ic,klcd->ikld", einsum("ijbc,jb->ic", ur2, t1_2), t2_1), hf.oovv)
-            - 1 * einsum("ijld,jdla->ia", einsum("jm,imld->ijld", einsum("jkbc,kmbc->jm", ur2, t2_1), hf.ooov), t2sq)
-            - 0.5 * einsum("ld,ilad->ia", einsum("km,lkmd->ld", einsum("jkbc,jmbc->km", ur2, t2_1), t2eri_2), t2_1)
-            - 0.5 * einsum("kl,ilka->ia", einsum("kmbc,lmbc->kl", einsum("jkbc,jm->kmbc", ur2, p0_2_oo), t2_1), hf.ooov)
-            - 0.5 * einsum("ijmb,jmab->ia", einsum("km,jkib->ijmb", einsum("klcd,lmcd->km", ur2, t2_1), t2eri_A), t2_1)
-            - 0.5 * einsum("jb,ijab->ia", einsum("lc,jlbc->jb", einsum("kmcd,kmld->lc", ur2, hf.ooov), t2_1), t2_2)
-            - 0.5 * einsum("ijkb,jkab->ia", einsum("jm,kmib->ijkb", einsum("lmcd,jlcd->jm", ur2, t2_1), hf.ooov), t2_2)
-            - 0.25 * einsum("ilmd,lmad->ia", einsum("ic,lmcd->ilmd", einsum("jkbc,jkib->ic", t2_1, t2eri_A), t2_1), ur2)
-            - 0.25 * einsum("ilmd,lmad->ia", einsum("ib,lmbd->ilmd", einsum("jkbc,jkic->ib", t2_2, hf.ooov), t2_1), ur2)
-            + 0.25 * einsum("ijkb,jkab->ia", einsum("ic,jkbc->ijkb", einsum("lmcd,lmid->ic", t2_1, hf.ooov), t2_2), ur2)
-            - 0.25 * einsum("mn,imna->ia", einsum("lmde,lnde->mn", einsum("kl,kmde->lmde", einsum("jkbc,jlbc->kl", ur2, t2_1), t2_1), t2_1), hf.ooov)
+            + 1 * einsum("jb,ijab->ia",
+                         einsum("jklc,kclb->jb", t2eri_1, t2sq), ur2)
+            + 1 * einsum("iklb,klab->ia",
+                         einsum("jlib,jk->iklb", hf.ooov, p0_3_oo), ur2)
+            + 0.5 * einsum("la,il->ia",
+                           einsum("jkab,jklb->la", ur2, t2eri_A), p0_2_oo)
+            + 0.5 * einsum("ijkc,jkac->ia",
+                           einsum("bc,jkib->ijkc", p0_2_vv, t2eri_A), ur2)
+            - 1 * einsum("ijlb,jlab->ia",
+                         einsum("kl,jkib->ijlb", p0_2_oo, t2eri_A), ur2)
+            - 1 * einsum("jkla,ijkl->ia",
+                         einsum("klab,jb->jkla", ur2, p0_3_ov), hf.oooo)
+            - 1 * einsum("jl,ijla->ia",
+                         einsum("klbc,jkbc->jl", ur2, t2_3), hf.ooov)
+            - 2 * einsum("ijkc,jkac->ia",
+                         einsum("ickb,jb->ijkc", hf.ovov, p0_3_ov), ur2)
+            - 2 * einsum("ijkc,jcka->ia",
+                         einsum("ikbc,jb->ijkc", ur2, p0_3_ov), hf.ovov)
+            + 2 * einsum("jb,ijab->ia",
+                         einsum("kclb,jklc->jb", t2sq, t2eri_2), ur2)
+            - 0.5 * einsum("ja,ij->ia",
+                           einsum("klab,kljb->ja", ur2, hf.ooov), p0_3_oo)
+            - 0.5 * einsum("ijkc,jkac->ia",
+                           einsum("jkib,bc->ijkc", hf.ooov, p0_3_vv), ur2)
+            - 0.5 * einsum("lc,ialc->ia",
+                           einsum("jkbc,jklb->lc", ur2, t2eri_A), t2sq)
+            - 0.5 * einsum("jl,jila->ia",
+                           einsum("klbc,jkbc->jl", ur2, t2_2), t2eri_2)
+            - 0.25 * einsum("kl,ikla->ia",
+                            einsum("jlbc,jkbc->kl", ur2, t2_2), t2eri_1)
+            + 1 * einsum("jb,ijab->ia",
+                         einsum("kb,jk->jb",
+                                einsum("lmbc,lmkc->kb", t2_1, hf.ooov), p0_2_oo), ur2)
+            + 1 * einsum("jb,ijab->ia",
+                         einsum("mc,jbmc->jb",
+                                einsum("klcd,klmd->mc", t2_1, hf.ooov), t2sq), ur2)
+            + 1 * einsum("ikld,klad->ia",
+                         einsum("ic,klcd->ikld",
+                                einsum("jb,ibjc->ic", t1_2, hf.ovov), t2_1), ur2)
+            + 1 * einsum("ij,ja->ia",
+                         einsum("lm,imjl->ij",
+                                einsum("klbc,kmbc->lm", ur2, t2_1), hf.oooo), t1_2)
+            + 1 * einsum("ka,ik->ia",
+                         einsum("jb,jakb->ka", t1_2, hf.ovov),
+                                einsum("ilcd,klcd->ik", ur2, t2_1))
+            + 1 * einsum("ab,ib->ia",
+                         einsum("jl,jalb->ab",
+                                einsum("jkcd,klcd->jl", ur2, t2_1), hf.ovov), t1_2)
+            + 0.5 * einsum("lm,ilma->ia",
+                           einsum("kl,km->lm",
+                                  einsum("jkbc,jlbc->kl", ur2, t2_1), p0_2_oo), hf.ooov)
+            + 0.5 * einsum("kl,ilka->ia",
+                           einsum("km,lm->kl",
+                                  einsum("jkbc,jmbc->km", ur2, t2_1), p0_2_oo), hf.ooov)
+            + 0.5 * einsum("id,ad->ia",
+                           einsum("jl,iljd->id",
+                                  einsum("jkbc,klbc->jl", ur2, t2_1), hf.ooov), p0_2_vv)
+            + 0.5 * einsum("ma,im->ia",
+                           einsum("jl,lmja->ma",
+                                  einsum("jkbc,klbc->jl", ur2, t2_1), hf.ooov), p0_2_oo)
+            + 0.5 * einsum("jc,ijac->ia",
+                           einsum("kb,jkbc->jc",
+                                  einsum("lmbd,lmkd->kb", ur2, hf.ooov), t2_2), t2_1)
+            - 1 * einsum("ijkb,jkab->ia",
+                         einsum("ic,jkbc->ijkb",
+                                einsum("ilmc,lm->ic", hf.ooov, p0_2_oo), t2_1), ur2)
+            - 1 * einsum("ik,ka->ia",
+                         einsum("klcd,ilcd->ik", t2_1, hf.oovv),
+                                einsum("jkab,jb->ka", ur2, t1_2))
+            - 1 * einsum("md,imad->ia",
+                         einsum("lc,lmcd->md",
+                                einsum("jkbc,jklb->lc", t2_1, t2eri_A), t2_1), ur2)
+            - 1 * einsum("ka,ik->ia",
+                         einsum("klma,lm->ka", hf.ooov, p0_2_oo),
+                                einsum("ijbc,jkbc->ik", ur2, t2_1))
+            - 1 * einsum("ikld,klad->ia",
+                         einsum("ic,klcd->ikld",
+                                einsum("ijbc,jb->ic", ur2, t1_2), t2_1), hf.oovv)
+            - 1 * einsum("ijld,jdla->ia",
+                         einsum("jm,imld->ijld",
+                                einsum("jkbc,kmbc->jm", ur2, t2_1), hf.ooov), t2sq)
+            - 0.5 * einsum("ld,ilad->ia",
+                           einsum("km,lkmd->ld",
+                                  einsum("jkbc,jmbc->km", ur2, t2_1), t2eri_2), t2_1)
+            - 0.5 * einsum("kl,ilka->ia",
+                           einsum("kmbc,lmbc->kl",
+                                  einsum("jkbc,jm->kmbc", ur2, p0_2_oo), t2_1), hf.ooov)
+            - 0.5 * einsum("ijmb,jmab->ia",
+                           einsum("km,jkib->ijmb",
+                                  einsum("klcd,lmcd->km", ur2, t2_1), t2eri_A), t2_1)
+            - 0.5 * einsum("jb,ijab->ia",
+                           einsum("lc,jlbc->jb",
+                                  einsum("kmcd,kmld->lc", ur2, hf.ooov), t2_1), t2_2)
+            - 0.5 * einsum("ijkb,jkab->ia",
+                           einsum("jm,kmib->ijkb",
+                                  einsum("lmcd,jlcd->jm", ur2, t2_1), hf.ooov), t2_2)
+            - 0.25 * einsum("ilmd,lmad->ia",
+                            einsum("ic,lmcd->ilmd",
+                                   einsum("jkbc,jkib->ic", t2_1, t2eri_A), t2_1), ur2)
+            - 0.25 * einsum("ilmd,lmad->ia",
+                            einsum("ib,lmbd->ilmd",
+                                   einsum("jkbc,jkic->ib", t2_2, hf.ooov), t2_1), ur2)
+            + 0.25 * einsum("ijkb,jkab->ia",
+                            einsum("ic,jkbc->ijkb",
+                                   einsum("lmcd,lmid->ic", t2_1, hf.ooov), t2_2), ur2)
+            - 0.25 * einsum("mn,imna->ia",
+                            einsum("lmde,lnde->mn",
+                                   einsum("kl,kmde->lmde",
+                                          einsum("jkbc,jlbc->kl", ur2, t2_1), t2_1), t2_1), hf.ooov)
             # N^4: O^1V^3 / N^4: O^1V^3
-            + 2 * einsum("jb,ijab->ia", einsum("cd,jcbd->jb", p0_2_vv, t2eri_7), ur2)
+            + 2 * einsum("jb,ijab->ia",
+                         einsum("cd,jcbd->jb", p0_2_vv, t2eri_7), ur2)
             # N^4: O^2V^2 / N^4: O^2V^2
-            + 2 * einsum("jb,ijab->ia", einsum("kl,jlkb->jb", p0_2_oo, t2eri_2), ur2)
-            - 2 * einsum("ld,ilad->ia", einsum("kc,klcd->ld", einsum("jkbc,jb->kc", ur2, t1_2), t2_1), hf.oovv)
+            + 2 * einsum("jb,ijab->ia",
+                         einsum("kl,jlkb->jb", p0_2_oo, t2eri_2), ur2)
+            - 2 * einsum("ld,ilad->ia",
+                         einsum("kc,klcd->ld",
+                                einsum("jkbc,jb->kc", ur2, t1_2), t2_1), hf.oovv)
             # The following term is disconnected: it cancels out with other
             # contributions that ended up into the definition of MP amplitudes
             # during the factorization of intermediatesi.
             # As such, it should not alter the size-consistency of the method.
-            - 0.5 * einsum("jb,ijab->ia", einsum("klcd,klcd->", ur2, t2_1) * t1_2, hf.oovv)
+            - 0.5 * einsum("jb,ijab->ia",
+                           einsum("klcd,klcd->", ur2, t2_1) * t1_2, hf.oovv)
+        ))  # fmt: skip
+
+    return AdcBlock(apply, 0)
+
+
+def block_pphh_ph_4(hf, mp, intermediates):
+    p0_2 = mp.diffdm(level=2)
+    p0_2_oo, p0_2_vv, t1_2 = p0_2.oo, p0_2.vv, p0_2.ov
+
+    t2_1 = mp.t2(b.oovv)
+    t2_2 = mp.td2(b.oovv)
+    t3_2 = mp.tt2(b.ooovvv)
+    t2_3 = mp.td3(b.oovv)
+    t3_3 = mp.tt3(b.ooovvv) # TO DO: Implement in LazyMP.py
+
+    # MP3 diffdm
+    p0_3 = mp.diffdm(3)
+    p0_3_vv, p0_3_ov, p0_3_oo = p0.vv, p0.ov, p0.oo
+
+    t2sq = intermediates.t2sq
+    t2eri_1 = mp.t2eri(b.ooov, b.vv).evaluate()
+    t2eri_2 = mp.t2eri(b.ooov, b.ov).evaluate()
+    t2eri_3 = mp.t2eri(b.oovv, b.oo).evaluate()
+    t2eri_4 = mp.t2eri(b.oovv, b.ov).evaluate()
+    t2eri_5 = mp.t2eri(b.oovv, b.vv).evaluate()
+    t2eri_6 = mp.t2eri(b.ovvv, b.oo).evaluate()
+    t2eri_7 = mp.t2eri(b.ovvv, b.ov).evaluate()
+    t2eri_A = (
+        + 2.0 * mp.t2eri(b.ooov, b.ov).antisymmetrise(0, 1)
+        + 0.5 * mp.t2eri(b.ooov, b.vv)                     
+    )
+    t2eri_B = (
+        + 2.0 * mp.t2eri(b.ovvv, b.ov).antisymmetrise(2, 3)
+        - 0.5 * mp.t2eri(b.ovvv, b.oo)  
+    ).evaluate()
+    # TO DO:
+    # Group 3rd-order terms with h.ooov (h.ovvv) and 4th-order terms with t2eri_A (t2eri_B).
+    # Note that:
+    #     intermediates.adc3_pia = h.ooov - t2eri_A
+    #     intermediates.adc3_pib = h.ovvv + t2eri_B
+    # If we remove 3rd-order terms and replace t2eri_A with adc3_pia in 4th-order terms,
+    # the sign must change (or we have to take pia_ooov = - intermediates.adc3_pia).
+    # For the "t2eri_B/adc3_pib" counterpart this is not an issue. 
+    #
+    # However, if we do so, we'll lose the possibility of keeping separated contributions
+    # at different order, and we'll need to write explicitly the code for each PT order.
+    #
+    # The following intermediates are needed anyways, as they appear in 1st + 2nd order
+    # contributions.
+    pia_ooov = intermediates.adc3_pia
+    pib_ovvv = intermediates.adc3_pib
+
+    def apply(ampl):
+        ur1 = ampl.ph
+        return AmplitudeVector(pphh=(
+            (
+                + einsum("ic,jcab->ijab", ur1, pib_ovvv) # 1st
+                + einsum("lkic,kc,jlab->ijab", hf.ooov, ur1, t2_1)  # 1st + 2st
+            ).antisymmetrise(0, 1)
+            + (
+                - einsum("ijka,kb->ijab", pia_ooov, ur1) # 1st
+                - einsum("ijac,kbcd,kd->ijab", t2_1, hf.ovvv, ur1)  # 1st + 2st
+            ).antisymmetrise(2, 3)
+            # 3rd order
+            + 2 * (
+                # N^5: O^3V^2 / N^4: O^2V^2
+                + 0.5 * einsum("ik,jkab->ijab",
+                               einsum("lc,klic->ik", ur1, hf.ooov), t2_2)
+                # N^5: O^3V^2 / N^4: O^2V^2
+                - 0.25 * einsum("il,jlab->ijab",
+                                einsum("kc,lkic->il", ur1, t2eri_2), t2_1)
+                # N^5: O^2V^3 / N^4: O^1V^3
+                - 0.25 * einsum("id,jdab->ijab",
+                                einsum("kc,idkc->id", ur1, t2sq), hf.ovvv)
+                # N^5: O^3V^2 / N^4: O^2V^2
+                - 1 / 8 * einsum("jl,ilab->ijab",
+                                 einsum("kc,kljc->jl", ur1, t2eri_1), t2_1)
+                # N^5: O^1V^4 / N^4: V^4
+                + 0.5 * einsum("iabc,jc->ijab",
+                               einsum("id,abcd->iabc", ur1, hf.vvvv), t1_2)
+                # N^6: O^4V^2 / N^4: O^2V^2
+                - 0.25 * einsum("ijkl,klab->ijab",
+                                einsum("ic,kljc->ijkl", ur1, hf.ooov), t2_2)
+                # N^5: O^2V^3 / N^4: O^1V^3
+                - 0.25 * einsum("jd,idab->ijab",
+                                einsum("jc,cd->jd", ur1, p0_2_vv), hf.ovvv)
+                # N^5: O^2V^3 / N^4: O^1V^3
+                - 0.25 * einsum("jkab,ik->ijab",
+                                einsum("jc,kcab->jkab", ur1, hf.ovvv), p0_2_oo)
+                # N^7: O^4V^3 / N^6: O^3V^3
+                - 0.25 * einsum("jklc,iklabc->ijab",
+                                einsum("jd,klcd->jklc", ur1, hf.oovv), t3_2)
+                # N^6: O^4V^2 / N^4: O^2V^2
+                - 1 / 16 * einsum("ijkl,klab->ijab",
+                                  einsum("jc,klic->ijkl", ur1, t2eri_1), t2_1)
+                # N^5: O^2V^3 / N^4: O^1V^3
+                - 1 / 8 * einsum("jk,ikab->ijab",
+                                 einsum("kc,jc->jk",
+                                        einsum("klde,lcde->kc", t2_1, hf.ovvv),
+                                        ur1), t2_1)
+            ).antisymmetrise(0, 1)
+            + 2 * (
+                # N^5: O^2V^3 / N^4: O^1V^3
+                + 0.5 * einsum("ac,ijbc->ijab",
+                               einsum("kd,kacd->ac", ur1, hf.ovvv), t2_2)
+                # N^5: O^2V^3 / N^4: O^1V^3
+                - 0.25 * einsum("bd,ijad->ijab",
+                                einsum("kc,kbdc->bd", ur1, t2eri_7), t2_1)
+                # N^5: O^3V^2 / N^4: O^2V^2
+                - 0.25 * einsum("la,ijlb->ijab",
+                                einsum("kc,kcla->la", ur1, t2sq), hf.ooov)
+                # N^5: O^2V^3 / N^4: O^1V^3
+                - 1 / 8 * einsum("bd,ijad->ijab",
+                                 einsum("kc,kbcd->bd", ur1, t2eri_6), t2_1)
+                # N^5: O^3V^2 / N^4: O^2V^2
+                + 0.5 * einsum("ijka,kb->ijab",
+                               einsum("la,ijkl->ijka", ur1, hf.oooo), t1_2)
+                # N^6: O^3V^3 / N^4: O^1V^3
+                - 0.25 * einsum("ijkb,ka->ijab",
+                                einsum("ijcd,kbcd->ijkb", t2_2, hf.ovvv), ur1)
+                # N^5: O^3V^2 / N^4: O^2V^2
+                - 0.25 * einsum("ijkb,ka->ijab",
+                                einsum("ijkc,bc->ijkb", hf.ooov, p0_2_vv), ur1)
+                # N^5: O^3V^2 / N^4: O^2V^2
+                - 0.25 * einsum("la,ijlb->ijab",
+                                einsum("ka,kl->la", ur1, p0_2_oo), hf.ooov)
+                # N^7: O^4V^3 / N^6: O^3V^3
+                - 0.25 * einsum("ijla,lb->ijab",
+                                einsum("ijkacd,klcd->ijla", t3_2, hf.oovv), ur1)
+                # N^6: O^3V^3 / N^4: O^1V^3
+                - 1 / 16 * einsum("ijka,kb->ijab",
+                                  einsum("ijcd,kacd->ijka", t2_1, t2eri_6), ur1)
+                # N^5: O^3V^2 / N^4: O^2V^2
+                - 1 / 8 * einsum("ijka,kb->ijab",
+                                 einsum("kc,ijac->ijka",
+                                        einsum("lmcd,lmkd->kc", t2_1, hf.ooov),
+                                        t2_1), ur1)
+            ).antisymmetrise(2, 3)
+            + (
+                # N^6: O^3V^3 / N^6: O^3V^3
+                - 0.5 * einsum("kc,ijkabc->ijab",
+                               einsum("ld,klcd->kc", ur1, hf.oovv), t3_2)
+                # N^6: O^4V^2 / N^4: O^2V^2
+                + 1 / 8 * einsum("ijlm,lmab->ijab",
+                                 einsum("klmd,ijkd->ijlm",
+                                        einsum("kc,lmcd->klmd", ur1, t2_1),
+                                        hf.ooov), t2_1)
+                # N^6: O^4V^2 / N^4: O^1V^3
+                + 1 / 8 * einsum("ijkl,klab->ijab",
+                                 einsum("ijde,klde->ijkl", t2_1, t2_1),
+                                 einsum("kc,lcab->klab", ur1, hf.ovvv))
+            )
+            + 4 * (
+                # N^6: O^3V^3 / N^4: O^1V^3
+                - 0.25 * einsum("ikad,jbkd->ijab",
+                                einsum("kc,icad->ikad", ur1, hf.ovvv), t2sq)
+                # N^6: O^4V^2 / N^4: O^2V^2
+                - 0.25 * einsum("jklb,ilka->ijab",
+                                einsum("kc,jblc->jklb", ur1, t2sq), hf.ooov)
+                # N^5: O^3V^2 / N^4: O^2V^2
+                + 0.5 * einsum("ijka,kb->ijab",
+                               einsum("ic,jcka->ijka", ur1, hf.ovov), t1_2)
+                # N^6: O^3V^3 / N^4: O^1V^3
+                + 0.5 * einsum("ikac,jkbc->ijab",
+                               einsum("id,kacd->ikac", ur1, hf.ovvv), t2_2)
+                # N^6: O^3V^3 / N^4: O^1V^3
+                - 0.25 * einsum("ikbd,jkad->ijab",
+                                einsum("ic,kbdc->ikbd", ur1, t2eri_7), t2_1)
+                # N^5: O^2V^3 / N^4: O^1V^3
+                - 0.25 * einsum("ijad,bd->ijab",
+                                einsum("ic,jcad->ijad", ur1, hf.ovvv), p0_2_vv)
+                # N^5: O^3V^2 / N^4: O^2V^2
+                + 0.5 * einsum("ijkb,ka->ijab",
+                               einsum("jc,ickb->ijkb", t1_2, hf.ovov), ur1)
+                # N^6: O^4V^2 / N^4: O^2V^2
+                + 0.5 * einsum("ijlb,la->ijab",
+                               einsum("jkbc,klic->ijlb", t2_2, hf.ooov), ur1)
+                # N^6: O^4V^2 / N^4: O^2V^2
+                - 0.25 * einsum("ijkb,ka->ijab",
+                                einsum("jlbc,lkic->ijkb", t2_1, t2eri_2), ur1)
+                # N^5: O^3V^2 / N^4: O^2V^2
+                - 0.25 * einsum("ijkb,ka->ijab",
+                                einsum("jlkb,il->ijkb", hf.ooov, p0_2_oo), ur1)
+            ).antisymmetrise(0, 1).antisymmetrise(2, 3)
+            # 4th order
+            + 2 * (
+                # N^6: O^3V^3 / N^4: O^1V^3
+                + 0.5 * einsum("ikbd,jkad->ijab",
+                               einsum("ilde,kelb->ikbd",
+                                      einsum("ic,lecd->ilde", ur1, hf.ovvv), t2sq), t2_1)
+                - 0.5 * einsum("ilad,jlbd->ijab",
+                               einsum("ikde,kale->ilad",
+                                      einsum("ic,kecd->ikde", ur1, hf.ovvv), t2sq), t2_1)
+                # N^4: O^1V^3 / N^4: O^1V^3
+                + 0.5 * einsum("jb,ia->ijab",
+                               einsum("cd,jdbc->jb", p0_2_vv, t2eri_7), ur1)
+                - 0.5 * einsum("ib,ja->ijab",
+                               einsum("cd,icbd->ib", p0_2_vv, t2eri_7), ur1)
+                # N^4: O^2V^2 / N^4: O^2V^2
+                + 0.5 * einsum("jb,ia->ijab",
+                               einsum("kl,jklb->jb", p0_2_oo, t2eri_2), ur1)
+                - 0.5 * einsum("ib,ja->ijab",
+                               einsum("kl,ilkb->ib", p0_2_oo, t2eri_2), ur1)
+            ).symmetrise((0, 1), (2, 3))
+            + 4 * (
+                # N^7: O^3V^4 / N^6: O^3V^3
+                - 0.25 * einsum("ijmb,ma->ijab",
+                                einsum("jbde,idme->ijmb",
+                                       einsum("klce,jklbcd->jbde", t2_1, t3_2), hf.ovov), ur1)
+                + 0.25 * einsum("jadf,ibdf->ijab",
+                                einsum("klcf,jklacd->jadf", t2_1, t3_2),
+                                       einsum("ie,bfde->ibdf", ur1, hf.vvvv))
+                # N^7: O^4V^3 / N^6: O^3V^3
+                - 0.25 * einsum("ijmb,ma->ijab",
+                                einsum("iknb,jnkm->ijmb",
+                                       einsum("lncd,iklbcd->iknb", t2_1, t3_2), hf.oooo), ur1)
+                - 0.25 * einsum("jkma,ikmb->ijab",
+                                einsum("lmcd,jklacd->jkma", t2_1, t3_2),
+                                       einsum("ie,kbme->ikmb", ur1, hf.ovov))
+                - 0.25 * einsum("ikma,jkmb->ijab",
+                                einsum("lmcd,iklacd->ikma", t2_1, t3_2),
+                                       einsum("me,jekb->jkmb", ur1, hf.ovov))
+                - 1 / 8 * einsum("jb,ia->ijab",
+                                 einsum("jkme,kmbe->jb",
+                                        einsum("jlcd,klmcde->jkme", t2_1, t3_2), hf.oovv), ur1)
+                + 0.25 * einsum("imad,jdmb->ijab",
+                                einsum("klmc,iklacd->imad",
+                                       einsum("me,klce->klmc", ur1, t2_1), t3_2), hf.ovov)
+                + 1 / 8 * einsum("jb,ia->ijab",
+                                 einsum("jlmc,lmbc->jb",
+                                        einsum("klmcde,jkde->jlmc", t3_2, hf.oovv), t2_1), ur1)
+                # N^6: O^2V^4 / N^4: V^4
+                - 0.25 * einsum("ikbd,jkad->ijab",
+                                einsum("bdef,ikef->ikbd",
+                                       einsum("lmbe,lmdf->bdef", t2_1, t2_1),
+                                              einsum("ic,kfce->ikef", ur1, hf.ovvv)), t2_1)
+                # N^6: O^3V^3 / N^6: O^3V^3
+                - 1 / 8 * einsum("jb,ia->ijab",
+                                 einsum("lc,jlbc->jb",
+                                        einsum("klmcde,kmde->lc", t3_2, hf.oovv), t2_1), ur1)
+                - 1 / 8 * einsum("jb,ia->ijab",
+                                 einsum("lc,jlbc->jb",
+                                        einsum("kmde,klmcde->lc", t2_1, t3_2), hf.oovv), ur1)
+                # N^6: O^3V^3 / N^4: V^4
+                + 0.5 * einsum("ikbd,jkad->ijab",
+                               einsum("ibcd,kc->ikbd",
+                                      einsum("ie,bcde->ibcd", ur1, hf.vvvv), t1_2), t2_1)
+                # N^6: O^3V^3 / N^4: O^1V^3
+                + 0.5 * einsum("ikac,jkbc->ijab",
+                               einsum("id,kacd->ikac", ur1, hf.ovvv), t2_3)
+                - 0.25 * einsum("ikbd,jakd->ijab",
+                                einsum("ic,kcbd->ikbd", ur1, t2eri_B), t2sq)
+                - 0.25 * einsum("ikad,jbkd->ijab",
+                                einsum("kc,icad->ikad", ur1, t2eri_B), t2sq)
+                - 0.25 * einsum("ikbc,jkac->ijab",
+                                einsum("id,kbcd->ikbc", ur1, t2eri_7), t2_2)
+                + 0.5 * einsum("ilbd,jlad->ijab",
+                               einsum("ikbd,kl->ilbd",
+                                      einsum("ic,kbcd->ikbd", ur1, hf.ovvv), p0_2_oo), t2_1)
+                + 0.5 * einsum("ikae,jkbe->ijab",
+                               einsum("ikad,de->ikae",
+                                      einsum("ic,kacd->ikad", ur1, hf.ovvv), p0_2_vv), t2_1)
+                + 0.5 * einsum("jkbd,ikad->ijab",
+                               einsum("klbe,jdle->jkbd", t2_1, t2sq),
+                                      einsum("ic,kacd->ikad", ur1, hf.ovvv))
+                + 0.5 * einsum("ilbd,jlad->ijab",
+                               einsum("ikle,kbde->ilbd",
+                                      einsum("kc,ielc->ikle", ur1, t2sq), hf.ovvv), t2_1)
+                + 0.5 * einsum("ilbe,jlae->ijab",
+                               einsum("klbd,idke->ilbe",
+                                      einsum("kc,lbcd->klbd", ur1, hf.ovvv), t2sq), t2_1)
+                - 0.5 * einsum("ijkb,ka->ijab",
+                               einsum("jklc,ilbc->ijkb",
+                                      einsum("kecd,jdle->jklc", hf.ovvv, t2sq), t2_1), ur1)
+                - 0.25 * einsum("ia,jb->ijab",
+                                einsum("ikle,klae->ia",
+                                       einsum("klcd,iecd->ikle", t2_1, t2eri_7), t2_1), ur1)
+                - 0.25 * einsum("jlae,ible->ijab",
+                                einsum("de,jlad->jlae",
+                                       einsum("kc,kecd->de", ur1, hf.ovvv), t2_1), t2sq)
+                - 0.25 * einsum("jkbc,ikac->ijab",
+                                einsum("jlbe,klce->jkbc",
+                                       einsum("ld,jdbe->jlbe", ur1, hf.ovvv), t2_1), t2_2)
+                - 0.25 * einsum("ikbc,jkac->ijab",
+                                einsum("ilbd,klcd->ikbc",
+                                       einsum("ie,lebd->ilbd", ur1, hf.ovvv), t2_2), t2_1)
+                - 0.25 * einsum("ilbc,jlac->ijab",
+                                einsum("ikbd,klcd->ilbc",
+                                       einsum("ke,iebd->ikbd", ur1, hf.ovvv), t2_2), t2_1)
+                + 0.5 * einsum("jmae,imbe->ijab",
+                               einsum("lmde,jlad->jmae",
+                                      einsum("klef,kmdf->lmde",
+                                             einsum("kc,lfce->klef", ur1, hf.ovvv), t2_1), t2_1), t2_1)
+                - 0.25 * einsum("jmbd,imad->ijab",
+                                einsum("jklm,klbd->jmbd",
+                                       einsum("jlef,kmef->jklm", t2_1, t2_1),
+                                              einsum("kc,lbcd->klbd", ur1, hf.ovvv)), t2_1)
+                - 0.25 * einsum("jnbe,inae->ijab",
+                                einsum("kbde,knjd->jnbe",
+                                       einsum("klme,lmbd->kbde",
+                                              einsum("kc,lmce->klme", ur1, t2_1), t2_1), hf.ooov), t2_1)
+                - 1 / 8 * einsum("jkbd,ikad->ijab",
+                                 einsum("jklm,lmbd->jkbd",
+                                        einsum("jkef,lmef->jklm", t2_1, t2_1), t2_1),
+                                               einsum("ic,kacd->ikad", ur1, hf.ovvv))
+                # N^6: O^3V^3 / N^4: O^2V^2
+                + 0.5 * einsum("ijkb,ka->ijab",
+                               einsum("jlbc,klic->ijkb",
+                                      einsum("lmbd,jcmd->jlbc", t2_1, t2sq), hf.ooov), ur1)
+                + 0.5 * einsum("jmbd,imad->ijab",
+                               einsum("jklm,kdlb->jmbd",
+                                      einsum("kc,lmjc->jklm", ur1, hf.ooov), t2sq), t2_1)
+                + 0.5 * einsum("ilbd,jlad->ijab",
+                               einsum("klmb,kmid->ilbd",
+                                      einsum("kc,lcmb->klmb", ur1, t2sq), hf.ooov), t2_1)
+                + 0.5 * einsum("ilad,jdlb->ijab",
+                               einsum("kl,ikad->ilad",
+                                      einsum("lc,kc->kl", ur1, t1_2), t2_1), hf.ovov)
+                - 0.5 * einsum("ikbd,jkad->ijab",
+                               einsum("iklm,lbmd->ikbd",
+                                      einsum("ic,klmc->iklm", ur1, hf.ooov), t2sq), t2_1)
+                - 0.25 * einsum("jmad,ibmd->ijab",
+                                einsum("lm,jlad->jmad",
+                                       einsum("kc,klmc->lm", ur1, hf.ooov), t2_1), t2sq)
+                - 0.25 * einsum("jmad,ibmd->ijab",
+                                einsum("jl,lmad->jmad",
+                                       einsum("kc,kljc->jl", ur1, hf.ooov), t2_1), t2sq)
+                + 0.5 * einsum("jmae,imbe->ijab",
+                               einsum("lmde,jlad->jmae",
+                                      einsum("kmnd,klne->lmde",
+                                             einsum("kc,mncd->kmnd", ur1, t2_1), hf.ooov), t2_1), t2_1)
+                # N^6: O^4V^2 / N^4: O^2V^2
+                + 0.5 * einsum("ijlb,la->ijab",
+                               einsum("jkbc,klic->ijlb", t2_3, hf.ooov), ur1)
+                - 0.25 * einsum("ijlb,la->ijab",
+                                einsum("jkbc,klic->ijlb", t2_2, t2eri_2), ur1)
+                - 0.25 * einsum("ijlb,la->ijab",
+                                einsum("iklc,jbkc->ijlb", t2eri_A, t2sq), ur1)
+                - 0.25 * einsum("jkla,iklb->ijab",
+                                einsum("lc,jakc->jkla", ur1, t2sq), t2eri_A)
+                + 0.5 * einsum("ijkb,ka->ijab",
+                               einsum("jklc,ilbc->ijkb",
+                                      einsum("klmd,jdmc->jklc", hf.ooov, t2sq), t2_1), ur1)
+                + 0.5 * einsum("ijkb,ka->ijab",
+                               einsum("jkmc,imbc->ijkb",
+                                      einsum("kljc,lm->jkmc", hf.ooov, p0_2_oo), t2_1), ur1)
+                + 0.5 * einsum("ijkb,ka->ijab",
+                               einsum("ikld,jlbd->ijkb",
+                                      einsum("klic,cd->ikld", hf.ooov, p0_2_vv), t2_1), ur1)
+                + 0.5 * einsum("ijlb,la->ijab",
+                               einsum("jkld,ikbd->ijlb",
+                                      einsum("kc,jdlc->jkld", t1_2, hf.ovov), t2_1), ur1)
+                + 0.5 * einsum("jkla,iklb->ijab",
+                               einsum("jlac,kc->jkla", t2_1, t1_2),
+                                      einsum("id,kdlb->iklb", ur1, hf.ovov))
+                + 0.5 * einsum("ikla,jklb->ijab",
+                               einsum("ilac,kc->ikla", t2_1, t1_2),
+                                      einsum("kd,jdlb->jklb", ur1, hf.ovov))
+                - 0.25 * einsum("ijmb,ma->ijab",
+                                einsum("jkmc,ikbc->ijmb",
+                                       einsum("klcd,jlmd->jkmc", t2_2, hf.ooov), t2_1), ur1)
+                - 0.25 * einsum("ja,ib->ijab",
+                                einsum("jklm,klma->ja",
+                                       einsum("jmcd,klcd->jklm", t2_1, t2_1), t2eri_2), ur1)
+                - 0.25 * einsum("jlma,ilmb->ijab",
+                                einsum("klmd,jkad->jlma",
+                                       einsum("mc,klcd->klmd", ur1, t2_2), t2_1), hf.ooov)
+                - 0.25 * einsum("ilma,jmlb->ijab",
+                                einsum("klmc,ikac->ilma",
+                                       einsum("ld,kmcd->klmc", ur1, t2_1), t2_2), hf.ooov)
+                - 0.25 * einsum("ijkb,ka->ijab",
+                                einsum("jklc,ilbc->ijkb",
+                                       einsum("jlmn,kmnc->jklc",
+                                              einsum("jmde,lnde->jlmn", t2_1, t2_1), hf.ooov), t2_1), ur1)
+                - 1 / 8 * einsum("ijkb,ka->ijab",
+                                 einsum("jlbc,klic->ijkb",
+                                        einsum("jlmn,mnbc->jlbc",
+                                               einsum("jlde,mnde->jlmn", t2_1, t2_1), t2_1), hf.ooov), ur1)
+                # N^6: O^5V^1 / N^4: O^2V^2
+                + 0.5 * einsum("ijmb,ma->ijab",
+                               einsum("iklb,jklm->ijmb",
+                                      einsum("ilbc,kc->iklb", t2_1, t1_2), hf.oooo), ur1)
+                # N^5: O^2V^3 / N^4: O^1V^3
+                + 0.5 * einsum("ib,ja->ijab",
+                               einsum("idkc,kdbc->ib", t2sq, t2eri_7), ur1)
+                - 0.25 * einsum("ib,ja->ijab",
+                                einsum("kdbc,idkc->ib", t2eri_6, t2sq), ur1)
+                - 0.25 * einsum("ijad,bd->ijab",
+                                einsum("ic,jcad->ijad", ur1, t2eri_B), p0_2_vv)
+                - 0.25 * einsum("ijac,bc->ijab",
+                                einsum("id,jdac->ijac", ur1, hf.ovvv), p0_3_vv)
+                - 0.25 * einsum("jb,ia->ijab",
+                                einsum("jc,bc->jb",
+                                       einsum("jkde,kcde->jc", t2_1, hf.ovvv), p0_2_vv), ur1)
+                - 0.25 * einsum("ib,ja->ijab",
+                                einsum("lc,ilbc->ib",
+                                       einsum("klde,kcde->lc", t2_1, t2eri_B), t2_1), ur1)
+                - 0.25 * einsum("ib,ja->ijab",
+                                einsum("ke,ibke->ib",
+                                       einsum("klcd,lecd->ke", t2_1, hf.ovvv), t2sq), ur1)
+                - 0.25 * einsum("jlab,il->ijab",
+                                einsum("bd,jlad->jlab",
+                                       einsum("kc,kbcd->bd", ur1, hf.ovvv), t2_1), p0_2_oo)
+                # N^5: O^2V^3 / N^4: O^2V^2
+                - 0.25 * einsum("ijad,bd->ijab",
+                                einsum("jl,ilad->ijad",
+                                       einsum("kc,kljc->jl", ur1, hf.ooov), t2_1), p0_2_vv)
+                # N^5: O^3V^2 / N^4: O^2V^2
+                + 0.5 * einsum("jb,ia->ijab",
+                               einsum("kclb,jklc->jb", t2sq, t2eri_2), ur1)
+                + 0.5 * einsum("ijkb,ka->ijab",
+                               einsum("ickb,jc->ijkb", hf.ovov, p0_3_ov), ur1)
+                + 0.5 * einsum("ijka,kb->ijab",
+                               einsum("ic,jcka->ijka", ur1, hf.ovov), p0_3_ov)
+                - 0.25 * einsum("ib,ja->ijab",
+                                einsum("iklc,kclb->ib", t2eri_1, t2sq), ur1)
+                - 0.25 * einsum("ijlb,la->ijab",
+                                einsum("jklb,ik->ijlb", hf.ooov, p0_3_oo), ur1)
+                - 0.25 * einsum("ijlb,la->ijab",
+                                einsum("jk,iklb->ijlb", p0_2_oo, t2eri_A), ur1)
+                - 0.25 * einsum("jb,ia->ijab",
+                                einsum("md,jmbd->jb",
+                                       einsum("klcd,klmc->md", t2_1, t2eri_A), t2_1), ur1)
+                - 0.25 * einsum("ib,ja->ijab",
+                                einsum("kb,ik->ib",
+                                       einsum("lmbc,lmkc->kb", t2_1, hf.ooov), p0_2_oo), ur1)
+                - 0.25 * einsum("ib,ja->ijab",
+                                einsum("mc,ibmc->ib",
+                                       einsum("klcd,klmd->mc", t2_1, hf.ooov), t2sq), ur1)
+                - 0.25 * einsum("ja,ib->ijab",
+                                einsum("jk,ka->ja",
+                                       einsum("jlcd,klcd->jk", t2_1, hf.oovv), ur1), t1_2)
+                - 0.25 * einsum("ib,ja->ijab",
+                                einsum("ikld,klbd->ib",
+                                       einsum("ic,klcd->ikld", ur1, hf.oovv), t2_1), t1_2)
+                # N^4: O^2V^2 / N^4: O^2V^2
+                + 0.5 * einsum("ja,ib->ijab",
+                               einsum("ld,jlad->ja",
+                                      einsum("kc,klcd->ld", ur1, hf.oovv), t2_1), t1_2)
+            ).antisymmetrise(0, 1).antisymmetrise(2, 3)
+            + 2 * (
+                # N^7: O^3V^4 / N^6: O^3V^3
+                + 0.5 * einsum("kbcd,ijkacd->ijab",
+                               einsum("klmc,lbmd->kbcd",
+                                      einsum("le,kmce->klmc", ur1, t2_1), hf.ovov), t3_2)
+                - 0.5 * einsum("kbcd,ijkacd->ijab",
+                               einsum("lbdf,klcf->kbcd",
+                                      einsum("le,bfde->lbdf", ur1, hf.vvvv), t2_1), t3_2)
+                - 0.25 * einsum("kacd,ijkbcd->ijab",
+                                einsum("klma,lmcd->kacd",
+                                       einsum("le,kame->klma", ur1, hf.ovov), t2_1), t3_2)
+                # N^7: O^4V^3 / N^6: O^3V^3
+                + 0.5 * einsum("ijlb,la->ijab",
+                               einsum("ijkbcd,lkcd->ijlb", t3_2, t2eri_4), ur1)
+                - 0.25 * einsum("ijla,lb->ijab",
+                                einsum("ijkacd,klcd->ijla", t3_3, hf.oovv), ur1)
+                - 1 / 8 * einsum("ijlb,la->ijab",
+                                 einsum("ijkbcd,klcd->ijlb", t3_2, t2eri_3), ur1)
+                - 0.25 * einsum("ijla,lb->ijab",
+                                einsum("ijme,lame->ijla",
+                                       einsum("kmcd,ijkcde->ijme", t2_1, t3_2), hf.ovov), ur1)
+                # N^6: O^1V^5 / N^4: V^4
+                - 0.25 * einsum("ijka,kb->ijab",
+                                einsum("kade,ijde->ijka",
+                                       einsum("acdf,kfce->kade",
+                                              einsum("lmac,lmdf->acdf", t2_1, t2_1), hf.ovvv), t2_1), ur1)
+                - 0.25 * einsum("abef,ijef->ijab",
+                                einsum("kade,kbdf->abef",
+                                       einsum("klme,lmad->kade",
+                                              einsum("kc,lmce->klme", ur1, t2_1), t2_1), hf.ovvv), t2_1)
+                # N^6: O^2V^4 / N^4: V^4
+                + 0.5 * einsum("abde,ijde->ijab",
+                               einsum("klad,kelb->abde",
+                                      einsum("kc,lacd->klad", ur1, hf.ovvv), t2sq), t2_1)
+                # N^6: O^3V^3 / N^4: O^1V^3
+                - 0.25 * einsum("ijkb,ka->ijab",
+                                einsum("ijcd,kbcd->ijkb", t2_3, hf.ovvv), ur1)
+                - 1 / 16 * einsum("ijka,kb->ijab",
+                                  einsum("ijcd,kacd->ijka", t2_2, t2eri_6), ur1)
+                + 0.5 * einsum("ijkb,ka->ijab",
+                               einsum("kbcd,ijcd->ijkb",
+                                      einsum("klmc,lbmd->kbcd", hf.ooov, t2sq), t2_1), ur1)
+                + 0.5 * einsum("ijkb,ka->ijab",
+                               einsum("ijcd,kbcd->ijkb",
+                                      einsum("jlce,idle->ijcd", t2_1, t2sq), hf.ovvv), ur1)
+                + 0.5 * einsum("ijka,kb->ijab",
+                               einsum("ijcd,kacd->ijka",
+                                      einsum("ijde,ce->ijcd", t2_1, p0_2_vv), hf.ovvv), ur1)
+                - 0.25 * einsum("ilbe,jlae->ijab",
+                                einsum("bd,idle->ilbe",
+                                       einsum("kc,kbcd->bd", ur1, hf.ovvv), t2sq), t2_1)
+                - 0.25 * einsum("jlae,ible->ijab",
+                                einsum("ad,jlde->jlae",
+                                       einsum("kc,kacd->ad", ur1, hf.ovvv), t2_1), t2sq)
+                + 0.25 * einsum("bd,ijad->ijab",
+                                einsum("lmde,lmbe->bd",
+                                       einsum("klmf,kfde->lmde",
+                                              einsum("kc,lmcf->klmf", ur1, t2_1), hf.ovvv), t2_1), t2_1)
+                # N^6: O^4V^2 / N^4: O^1V^3
+                - 1 / 16 * einsum("ijlm,lmab->ijab",
+                                  einsum("ijef,lmef->ijlm", t2_1, t2_1),
+                                         einsum("ad,lmbd->lmab",
+                                                einsum("kc,kacd->ad", ur1, hf.ovvv), t2_1))
+                # N^6: O^4V^2 / N^4: O^2V^2
+                + 0.5 * einsum("ijlb,la->ijab",
+                               einsum("ijkd,kdlb->ijlb",
+                                      einsum("ijcd,kc->ijkd", t2_1, t1_2), hf.ovov), ur1)
+                - 1 / 16 * einsum("ijmb,ma->ijab",
+                                  einsum("ijkl,klmb->ijmb",
+                                         einsum("ijcd,klcd->ijkl", t2_1, t2_1), t2eri_A), ur1)
+                - 1 / 16 * einsum("ijma,mb->ijab",
+                                  einsum("ijkl,klma->ijma",
+                                         einsum("ijcd,klcd->ijkl", t2_1, t2_2), hf.ooov), ur1)
+                # N^5: O^2V^3 / N^4: V^4
+                + 0.5 * einsum("bd,ijad->ijab",
+                               einsum("ce,bcde->bd",
+                                      einsum("ke,kc->ce", ur1, t1_2), hf.vvvv), t2_1)
+                # N^5: O^2V^3 / N^4: O^1V^3
+                + 0.5 * einsum("ac,ijbc->ijab",
+                               einsum("kd,kacd->ac", ur1, hf.ovvv), t2_3)
+                - 0.25 * einsum("bc,ijac->ijab",
+                                einsum("kd,kbcd->bc", ur1, t2eri_7), t2_2)
+                - 1 / 8 * einsum("ac,ijbc->ijab",
+                                 einsum("kd,kacd->ac", ur1, t2eri_6), t2_2)
+                + 0.5 * einsum("bd,ijad->ijab",
+                               einsum("klde,kelb->bd",
+                                      einsum("kc,lecd->klde", ur1, hf.ovvv), t2sq), t2_1)
+                - 0.25 * einsum("bd,ijad->ijab",
+                                einsum("de,be->bd",
+                                       einsum("kc,kecd->de", ur1, hf.ovvv), p0_2_vv), t2_1)
+                - 0.25 * einsum("be,ijae->ijab",
+                                einsum("bd,de->be",
+                                       einsum("kc,kbcd->bd", ur1, hf.ovvv), p0_2_vv), t2_1)
+                - 0.25 * einsum("ad,ijbd->ijab",
+                                einsum("lc,lacd->ad",
+                                       einsum("kc,kl->lc", ur1, p0_2_oo), hf.ovvv), t2_1)
+                - 0.25 * einsum("ae,ijbe->ijab",
+                                einsum("ld,leda->ae",
+                                       einsum("kc,klcd->ld", ur1, t2_1), t2eri_7), t2_1)
+                - 0.25 * einsum("ijae,be->ijab",
+                                einsum("ad,ijde->ijae",
+                                       einsum("kc,kacd->ad", ur1, hf.ovvv), t2_1), p0_2_vv)
+                - 0.25 * einsum("be,ijae->ijab",
+                                einsum("klbd,klde->be",
+                                       einsum("lc,kcbd->klbd", ur1, t2eri_B), t2_1), t2_1)
+                - 0.25 * einsum("bc,ijac->ijab",
+                                einsum("klbd,klcd->bc",
+                                       einsum("ke,lebd->klbd", ur1, hf.ovvv), t2_2), t2_1)
+                + 0.25 * einsum("bd,ijad->ijab",
+                                einsum("ke,kbde->bd",
+                                       einsum("kc,ce->ke", ur1, p0_2_vv), hf.ovvv), t2_1)
+                - 1 / 8 * einsum("bd,ijad->ijab",
+                                 einsum("lmbf,lmdf->bd",
+                                        einsum("ef,lmbe->lmbf",
+                                               einsum("kc,kfce->ef", ur1, hf.ovvv), t2_1), t2_1), t2_1)
+                # N^5: O^2V^3 / N^4: O^2V^2
+                + 0.5 * einsum("bd,ijad->ijab",
+                               einsum("klmb,klmd->bd",
+                                      einsum("kc,lbmc->klmb", ur1, t2sq), hf.ooov), t2_1)
+                + 0.5 * einsum("ad,ijbd->ijab",
+                               einsum("kl,kdla->ad",
+                                      einsum("lc,kc->kl", ur1, t1_2), hf.ovov), t2_1)
+                - 0.25 * einsum("bd,ijad->ijab",
+                                einsum("lm,lbmd->bd",
+                                       einsum("kc,klmc->lm", ur1, hf.ooov), t2sq), t2_1)
+                - 1 / 8 * einsum("bd,ijad->ijab",
+                                 einsum("klmd,klmb->bd",
+                                        einsum("mc,klcd->klmd", ur1, t2_2), hf.ooov), t2_1)
+                - 1 / 8 * einsum("ad,ijbd->ijab",
+                                 einsum("klmd,klma->ad",
+                                        einsum("mc,klcd->klmd", ur1, t2_1), t2eri_A), t2_1)
+                # N^5: O^3V^2 / N^4: O^1V^3
+                + 0.5 * einsum("ijkb,ka->ijab",
+                               einsum("kc,ijbc->ijkb",
+                                      einsum("kecd,de->kc", hf.ovvv, p0_2_vv), t2_1), ur1)
+                # N^5: O^3V^2 / N^4: O^2V^2
+                + 0.5 * einsum("ijka,kb->ijab",
+                               einsum("la,ijkl->ijka", ur1, hf.oooo), p0_3_ov)
+                - 0.25 * einsum("ijkb,ka->ijab",
+                                einsum("ijkc,bc->ijkb", hf.ooov, p0_3_vv), ur1)
+                - 0.25 * einsum("ijka,kb->ijab",
+                                einsum("ac,ijkc->ijka", p0_2_vv, t2eri_A), ur1)
+                - 0.25 * einsum("kb,ijka->ijab",
+                                einsum("lb,kl->kb", ur1, p0_2_oo), t2eri_A)
+                - 0.25 * einsum("kb,ijka->ijab",
+                                einsum("lc,kblc->kb", ur1, t2sq), t2eri_A)
+                + 0.5 * einsum("ijka,kb->ijab",
+                               einsum("kc,ijac->ijka",
+                                      einsum("klmc,lm->kc", hf.ooov, p0_2_oo), t2_1), ur1)
+                + 0.5 * einsum("ijla,lb->ijab",
+                               einsum("ld,ijad->ijla",
+                                      einsum("kc,kdlc->ld", t1_2, hf.ovov), t2_1), ur1)
+                - 0.25 * einsum("mb,ijma->ijab",
+                                einsum("ld,lmbd->mb",
+                                       einsum("kc,klcd->ld", ur1, t2_2), t2_1), hf.ooov)
+                - 0.25 * einsum("lb,ijla->ijab",
+                                einsum("kc,klbc->lb",
+                                       einsum("md,kmcd->kc", ur1, t2_1), t2_2), hf.ooov)
+                - 1 / 8 * einsum("ijka,kb->ijab",
+                                 einsum("kc,ijac->ijka",
+                                        einsum("lmcd,lmkd->kc", t2_1, hf.ooov), t2_2), ur1)
+                - 1 / 8 * einsum("ijma,mb->ijab",
+                                 einsum("mc,ijac->ijma",
+                                        einsum("klcd,klmd->mc", t2_2, hf.ooov), t2_1), ur1)
+                - 1 / 8 * einsum("ijma,mb->ijab",
+                                 einsum("md,ijad->ijma",
+                                        einsum("klcd,klmc->md", t2_1, t2eri_A), t2_1), ur1)
+            ).antisymmetrise(2, 3)
+            + 2 * (
+                # N^7: O^3V^4 / N^6: O^3V^3
+                - 0.25 * einsum("labe,ijle->ijab",
+                                einsum("kmce,klmabc->labe", t2_1, t3_2),
+                                       einsum("id,jdle->ijle", ur1, hf.ovov))
+                # N^7: O^4V^3 / N^6: O^3V^3
+                + 0.5 * einsum("jklc,iklabc->ijab",
+                               einsum("jd,klcd->jklc", ur1, t2eri_4), t3_2)
+                - 0.25 * einsum("jklc,iklabc->ijab",
+                                einsum("jd,klcd->jklc", ur1, hf.oovv), t3_3)
+                - 1 / 8 * einsum("iklc,jklabc->ijab",
+                                 einsum("id,klcd->iklc", ur1, t2eri_5), t3_2)
+                + 0.5 * einsum("jklc,iklabc->ijab",
+                               einsum("jlme,kmce->jklc",
+                                      einsum("md,jdle->jlme", ur1, hf.ovov), t2_1), t3_2)
+                - 0.5 * einsum("jklc,iklabc->ijab",
+                               einsum("kmnc,jnlm->jklc",
+                                      einsum("md,kncd->kmnc", ur1, t2_1), hf.oooo), t3_2)
+                - 0.25 * einsum("iklc,jklabc->ijab",
+                                einsum("klme,icme->iklc",
+                                       einsum("md,klde->klme", ur1, t2_1), hf.ovov), t3_2)
+                # N^6: O^3V^3 / N^4: O^1V^3
+                + 0.5 * einsum("jmae,imbe->ijab",
+                               einsum("lmde,jlad->jmae",
+                                      einsum("klmf,kfde->lmde",
+                                             einsum("kc,lmcf->klmf", ur1, t2_1), hf.ovvv), t2_1), t2_1)
+                # N^6: O^3V^3 / N^4: O^2V^2
+                + 0.5 * einsum("klab,ijkl->ijab",
+                               einsum("lmad,kbmd->klab", t2_1, t2sq),
+                                      einsum("ic,kljc->ijkl", ur1, hf.ooov))
+                + 0.5 * einsum("jmae,imbe->ijab",
+                               einsum("lmde,jlad->jmae",
+                                      einsum("klmn,knde->lmde",
+                                             einsum("kc,lmnc->klmn", ur1, hf.ooov), t2_1), t2_1), t2_1)
+                # N^6: O^4V^2 / N^4: O^1V^3
+                + 0.5 * einsum("ijkl,klab->ijab",
+                               einsum("jlde,idke->ijkl",
+                                      einsum("jc,lecd->jlde", ur1, hf.ovvv), t2sq), t2_1)
+                - 1 / 16 * einsum("ijkl,klab->ijab",
+                                  einsum("ijde,klde->ijkl",
+                                         einsum("jc,icde->ijde", ur1, t2eri_B), t2_1), t2_1)
+                - 1 / 16 * einsum("ijkl,klab->ijab",
+                                  einsum("ijcd,klcd->ijkl",
+                                         einsum("je,iecd->ijcd", ur1, hf.ovvv), t2_2), t2_1)
+                # N^6: O^4V^2 / N^4: O^2V^2
+                - 0.25 * einsum("ijkl,klab->ijab",
+                                einsum("ic,kljc->ijkl", ur1, hf.ooov), t2_3)
+                - 1 / 16 * einsum("ijkl,klab->ijab",
+                                  einsum("jc,klic->ijkl", ur1, t2eri_1), t2_2)
+                + 0.5 * einsum("ijlm,lmab->ijab",
+                               einsum("ijkl,km->ijlm",
+                                      einsum("ic,kljc->ijkl", ur1, hf.ooov), p0_2_oo), t2_1)
+                + 0.5 * einsum("ijlm,lmab->ijab",
+                               einsum("ikld,kmjd->ijlm",
+                                      einsum("kc,idlc->ikld", ur1, t2sq), hf.ooov), t2_1)
+                + 0.5 * einsum("ijkl,klab->ijab",
+                               einsum("ijlc,kc->ijkl",
+                                      einsum("id,jdlc->ijlc", ur1, hf.ovov), t1_2), t2_1)
+                - 0.25 * einsum("ijkl,klab->ijab",
+                                einsum("ilmn,jkmn->ijkl",
+                                       einsum("imde,lnde->ilmn", t2_1, t2_1),
+                                              einsum("jc,kmnc->jkmn", ur1, hf.ooov)), t2_1)
+                - 0.25 * einsum("ijlm,lmab->ijab",
+                                einsum("ikmn,jkln->ijlm",
+                                       einsum("inde,kmde->ikmn", t2_1, t2_1),
+                                              einsum("kc,lnjc->jkln", ur1, hf.ooov)), t2_1)
+                - 1 / 16 * einsum("ijmn,mnab->ijab",
+                                  einsum("jlmn,il->ijmn",
+                                         einsum("jlde,mnde->jlmn", t2_1, t2_1),
+                                                einsum("kc,klic->il", ur1, hf.ooov)), t2_1)
+                + 0.25 * einsum("jl,ilab->ijab",
+                                einsum("jkmn,klmn->jl",
+                                       einsum("jmde,knde->jkmn", t2_1, t2_1),
+                                              einsum("kc,lmnc->klmn", ur1, hf.ooov)), t2_1)
+                # N^5: O^1V^4 / N^4: V^4
+                + 0.5 * einsum("iabc,jc->ijab",
+                               einsum("id,abcd->iabc", ur1, hf.vvvv), p0_3_ov)
+                # N^5: O^2V^3 / N^4: O^1V^3
+                - 0.25 * einsum("jkab,ik->ijab",
+                                einsum("jc,kcab->jkab", ur1, hf.ovvv), p0_3_oo)
+                - 0.25 * einsum("jkab,ik->ijab",
+                                einsum("jc,kcab->jkab", ur1, t2eri_B), p0_2_oo)
+                - 0.25 * einsum("jc,icab->ijab",
+                                einsum("jd,cd->jc", ur1, p0_3_vv), hf.ovvv)
+                - 0.25 * einsum("jc,icab->ijab",
+                                einsum("jd,cd->jc", ur1, p0_2_vv), t2eri_B)
+                - 0.25 * einsum("ic,jcab->ijab",
+                                einsum("kd,ickd->ic", ur1, t2sq), t2eri_B)
+                + 0.5 * einsum("jl,ilab->ijab",
+                               einsum("klde,jdke->jl",
+                                      einsum("kc,lecd->klde", ur1, hf.ovvv), t2sq), t2_1)
+                - 0.25 * einsum("je,ieab->ijab",
+                                einsum("ld,jlde->je",
+                                       einsum("kc,klcd->ld", ur1, t2_2), t2_1), hf.ovvv)
+                - 0.25 * einsum("jd,idab->ijab",
+                                einsum("kc,jkcd->jd",
+                                       einsum("le,klce->kc", ur1, t2_1), t2_2), hf.ovvv)
+                - 1 / 8 * einsum("il,jlab->ijab",
+                                 einsum("lc,ic->il",
+                                        einsum("klde,kcde->lc", t2_1, t2eri_B), ur1), t2_1)
+                - 1 / 8 * einsum("jk,ikab->ijab",
+                                 einsum("kc,jc->jk",
+                                        einsum("klde,lcde->kc", t2_1, hf.ovvv), ur1), t2_2)
+                - 1 / 8 * einsum("jl,ilab->ijab",
+                                 einsum("jkde,klde->jl",
+                                        einsum("kc,jcde->jkde", ur1, t2eri_B), t2_1), t2_1)
+                - 1 / 8 * einsum("jk,ikab->ijab",
+                                 einsum("ke,je->jk",
+                                        einsum("klcd,lecd->ke", t2_2, hf.ovvv), ur1), t2_1)
+                - 1 / 8 * einsum("jl,ilab->ijab",
+                                 einsum("jkcd,klcd->jl",
+                                        einsum("ke,jecd->jkcd", ur1, hf.ovvv), t2_2), t2_1)
+                # N^5: O^3V^2 / N^4: O^1V^3
+                + 0.5 * einsum("ik,jkab->ijab",
+                               einsum("kc,ic->ik",
+                                      einsum("kecd,de->kc", hf.ovvv, p0_2_vv), ur1), t2_1)
+                - 0.25 * einsum("jl,ilab->ijab",
+                                einsum("de,jdle->jl",
+                                       einsum("kc,kecd->de", ur1, hf.ovvv), t2sq), t2_1)
+                # N^5: O^3V^2 / N^4: O^2V^2
+                + 0.5 * einsum("ik,jkab->ijab",
+                               einsum("lc,klic->ik", ur1, hf.ooov), t2_3)
+                - 0.25 * einsum("ik,jkab->ijab",
+                                einsum("lc,klic->ik", ur1, t2eri_2), t2_2)
+                - 1 / 8 * einsum("ik,jkab->ijab",
+                                 einsum("lc,klic->ik", ur1, t2eri_1), t2_2)
+                + 0.5 * einsum("jk,ikab->ijab",
+                               einsum("kc,jc->jk",
+                                      einsum("klmc,lm->kc", hf.ooov, p0_2_oo), ur1), t2_1)
+                + 0.5 * einsum("jl,ilab->ijab",
+                               einsum("jkmd,klmd->jl",
+                                      einsum("kc,jdmc->jkmd", ur1, t2sq), hf.ooov), t2_1)
+                + 0.5 * einsum("jl,ilab->ijab",
+                               einsum("km,jklm->jl",
+                                      einsum("mc,kc->km", ur1, t1_2), hf.oooo), t2_1)
+                + 0.5 * einsum("jl,ilab->ijab",
+                               einsum("ld,jd->jl",
+                                      einsum("kc,kdlc->ld", t1_2, hf.ovov), ur1), t2_1)
+                + 0.5 * einsum("il,jlab->ijab",
+                               einsum("cd,idlc->il",
+                                      einsum("kd,kc->cd", ur1, t1_2), hf.ovov), t2_1)
+                - 0.25 * einsum("jl,ilab->ijab",
+                                einsum("kd,kljd->jl",
+                                       einsum("kc,cd->kd", ur1, p0_2_vv), hf.ooov), t2_1)
+                - 0.25 * einsum("jl,ilab->ijab",
+                                einsum("mc,lmjc->jl",
+                                       einsum("kc,km->mc", ur1, p0_2_oo), hf.ooov), t2_1)
+                - 0.25 * einsum("jm,imab->ijab",
+                                einsum("ld,ljmd->jm",
+                                       einsum("kc,klcd->ld", ur1, t2_1), t2eri_2), t2_1)
+                - 0.25 * einsum("il,jlab->ijab",
+                                einsum("lm,im->il",
+                                       einsum("kc,klmc->lm", ur1, hf.ooov), p0_2_oo), t2_1)
+                - 0.25 * einsum("im,jmab->ijab",
+                                einsum("il,lm->im",
+                                       einsum("kc,klic->il", ur1, hf.ooov), p0_2_oo), t2_1)
+                - 0.25 * einsum("jmab,im->ijab",
+                                einsum("jl,lmab->jmab",
+                                       einsum("kc,kljc->jl", ur1, hf.ooov), t2_1), p0_2_oo)
+                - 0.25 * einsum("jk,ikab->ijab",
+                                einsum("klmd,jlmd->jk",
+                                       einsum("mc,klcd->klmd", ur1, t2_2), hf.ooov), t2_1)
+                - 0.25 * einsum("im,jmab->ijab",
+                                einsum("klmc,iklc->im",
+                                       einsum("ld,kmcd->klmc", ur1, t2_1), t2eri_A), t2_1)
+                - 1 / 8 * einsum("jl,ilab->ijab",
+                                 einsum("jnde,lnde->jl",
+                                        einsum("mn,jmde->jnde",
+                                               einsum("kc,kmnc->mn", ur1, hf.ooov), t2_1), t2_1), t2_1)
+            ).antisymmetrise(0, 1)
+            # N^7: O^4V^3 / N^6: O^3V^3
+            - 0.25 * einsum("lnab,ijln->ijab",
+                            einsum("kmnc,klmabc->lnab",
+                                   einsum("nd,kmcd->kmnc", ur1, t2_1), t3_2), hf.oooo)
+            + 0.25 * einsum("ijle,labe->ijab",
+                            einsum("klcd,ijkcde->ijle", t2_1, t3_2),
+                                   einsum("lf,abef->labe", ur1, hf.vvvv))
+            # N^6: O^3V^3 / N^6: O^3V^3
+            + 0.5 * einsum("kc,ijkabc->ijab",
+                           einsum("ld,klcd->kc", ur1, t2eri_4), t3_2)
+            + 0.5 * einsum("kc,ijkabc->ijab",
+                           einsum("ld,lkdc->kc", ur1, t2eri_4), t3_2)
+            - 0.5 * einsum("kc,ijkabc->ijab",
+                           einsum("ld,klcd->kc", ur1, hf.oovv), t3_3)
+            + 0.25 * einsum("kc,ijkabc->ijab",
+                            einsum("ld,klcd->kc", ur1, t2eri_3), t3_2)
+            + 0.25 * einsum("kc,ijkabc->ijab",
+                            einsum("ld,klcd->kc", ur1, t2eri_5), t3_2)
+            # N^6: O^3V^3 / N^4: V^4
+            + 0.5 * einsum("ijkd,kabd->ijab",
+                           einsum("ijcd,kc->ijkd", t2_1, t1_2),
+                                  einsum("ke,abde->kabd", ur1, hf.vvvv))
+            # N^6: O^3V^3 / N^4: O^1V^3
+            - 0.5 * einsum("ijlm,lmab->ijab",
+                           einsum("lmde,ijde->ijlm",
+                                  einsum("kmdf,klef->lmde",
+                                         einsum("kc,mfcd->kmdf", ur1, hf.ovvv), t2_1), t2_1), t2_1)
+            # N^6: O^4V^2 / N^4: O^1V^3
+            - 1 / 8 * einsum("ijkl,klab->ijab",
+                             einsum("ijde,klde->ijkl", t2_1, t2_1),
+                                    einsum("lc,kcab->klab", ur1, t2eri_B))
+            + 1 / 8 * einsum("ijkl,klab->ijab",
+                             einsum("ijcd,klcd->ijkl", t2_1, t2_2),
+                                    einsum("ke,leab->klab", ur1, hf.ovvv))
+            + 1 / 8 * einsum("ijkl,klab->ijab",
+                             einsum("klcd,ijcd->ijkl", t2_1, t2_2),
+                                    einsum("ke,leab->klab", ur1, hf.ovvv))
+            - 1 / 8 * einsum("ijlm,lmab->ijab",
+                             einsum("ijef,lmef->ijlm",
+                                    einsum("df,ijde->ijef",
+                                           einsum("kc,kfcd->df", ur1, hf.ovvv), t2_1), t2_1), t2_1)
+            # N^6: O^4V^2 / N^4: O^2V^2
+            + 0.5 * einsum("ijkl,klab->ijab",
+                           einsum("km,ijlm->ijkl",
+                                  einsum("mc,kc->km", ur1, t1_2), hf.oooo), t2_1)
+            + 1 / 8 * einsum("ijkl,klab->ijab",
+                             einsum("klmd,ijmd->ijkl",
+                                    einsum("mc,klcd->klmd", ur1, t2_2), hf.ooov), t2_1)
+            + 1 / 8 * einsum("ijkl,klab->ijab",
+                             einsum("klmd,ijmd->ijkl",
+                                    einsum("mc,klcd->klmd", ur1, t2_1), hf.ooov), t2_2)
+            + 1 / 8 * einsum("ijlm,lmab->ijab",
+                             einsum("klmc,ijkc->ijlm",
+                                    einsum("kd,lmcd->klmc", ur1, t2_1), t2eri_A), t2_1)
+            - 0.5 * einsum("ijlm,lmab->ijab",
+                           einsum("lmde,ijde->ijlm",
+                                  einsum("klne,kmnd->lmde",
+                                         einsum("kc,lnce->klne", ur1, t2_1), hf.ooov), t2_1), t2_1)
+            - 1 / 8 * einsum("ijlm,lmab->ijab",
+                             einsum("ijmn,ln->ijlm",
+                                    einsum("ijde,mnde->ijmn", t2_1, t2_1),
+                                           einsum("kc,klnc->ln", ur1, hf.ooov)), t2_1)
+            # N^5: O^3V^2 / N^4: O^2V^2
+            - 0.25 * einsum("ka,ijkb->ijab",
+                            einsum("la,kl->ka", ur1, p0_3_oo), hf.ooov)
+            + 0.25 * einsum("lb,ijla->ijab",
+                            einsum("kb,kl->lb", ur1, p0_3_oo), hf.ooov)
+            # N^4: O^2V^2 / N^4: O^2V^2
+            # The following term is disconnected: it cancels out with other
+            # contributions that ended up into the definition of MP amplitudes
+            # during the factorization of intermediatesi.
+            # As such, it should not alter the size-consistency of the method.
+            - 0.5 * einsum("kc,kc->",
+                           einsum("ld,klcd->kc", ur1, hf.oovv), t1_2) * t2_1
         ))  # fmt: skip
 
     return AdcBlock(apply, 0)
