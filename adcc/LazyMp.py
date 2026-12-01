@@ -240,6 +240,87 @@ class LazyMp(GroundState):
         return numerator / denom
 
     @cached_member_function()
+    def tt3(self, space: str) -> libadcc.Tensor:
+        """
+        Return the third order MP triples amplitudes for the given space
+        (e.g. o1o1o1v1v1v1).
+        """
+        if space != b.ooovvv:
+            raise NotImplementedError(
+                f"Third order MP triples amplitudes not implemented for space {space}."
+            )
+        hf = self.reference_state
+        df = self.df(b.ov)
+        t2_1 = self.t2(b.oovv)
+        t1_2 = self.mp2_diffdm.ov
+        t2_2 = self.td2(b.oovv)
+        t3_2 = self.tt2(b.ooovvv)
+        # denom = a + b + c - i - j - k   //   df = i - a
+        # For a triples denom, we have to explicitly symmetrise both occupied
+        # and virtual indices even if we use dfs in the construction!
+        # If the construction would use a tertiary direct_sum operation this
+        # should not be necessary! However, for nested binary operations,
+        # the outer direct_sum acts on a 2D df and a 4D df. Therefore, the
+        # symmetrisations of the occupied and virtual orbital spaces
+        # produce distinct expressions and thus have both to applied
+        # to obtain the correct symmetry.
+        # occ:  ia jkbc + ia kjbc + ja ikbc + ja kibc + ka jibc + ka ijbc
+        # virt: ia jkbc + ia jkcb + ib jkac + ib jkca + ic jkba + ic jkab
+        denom = -1 * direct_sum(
+            "ia,jkbc->ijkabc", df, direct_sum("jb,kc->jkbc", df, df)
+        ).symmetrise(0, 1, 2).symmetrise(3, 4, 5)
+        numerator = (
+            # prefactor of 9, because we have 9 terms each in the expression, while the
+            # antisymmetrisation generates 36 terms and introduces a prefactor of 1/36.
+            # Each of the 9 terms is therefore generated 4 times.
+            + 9 * (
+                # The scaling in the comments is given as: [comp_scaling] / [mem_scaling]
+                # N^8: O^4V^4 / N^6: O^3V^3
+                + 1 * einsum("ijlabd,kdlc->ijkabc", t3_2, hf.ovov)
+                # N^7: O^3V^4 / N^6: O^3V^3
+                + 1 * einsum("ikad,jdbc->ijkabc", t2_2, hf.ovvv)
+                # N^7: O^3V^4 / N^6: O^3V^3
+                + 0.5 * einsum("kabd,ijcd->ijkabc",
+                               einsum("lmab,lmkd->kabd", t2_1, hf.ooov), t2_1)
+                # N^7: O^4V^3 / N^6: O^3V^3
+                + 1 * einsum("jlab,iklc->ijkabc", t2_2, hf.ooov)
+                # N^7: O^4V^3 / N^6: O^3V^3
+                + 0.5 * einsum("jklc,ilab->ijkabc",
+                               einsum("jkde,lcde->jklc", t2_1, hf.ovvv), t2_1)
+                # N^6: O^3V^3 / N^6: O^3V^3
+                + 1 * einsum("ja,ikbc->ijkabc", t1_2, hf.oovv)
+                # N^6: O^3V^3 / N^6: O^3V^3
+                + 0.5 * einsum("kc,ijab->ijkabc",
+                               einsum("lmcd,lmkd->kc", t2_1, hf.ooov), t2_1)
+                + 0.5 * einsum("kc,ijab->ijkabc",
+                               einsum("klde,lcde->kc", t2_1, hf.ovvv), t2_1)
+            )
+            # prefactor of 3, because we have 3 terms each in the expression, while the
+            # antisymmetrisation generates 36 terms and introduces a prefactor of 1/36.
+            # Each of the 3 terms is therefore generated 12 times.
+            + 3 * (
+                # The scaling in the comments is given as: [comp_scaling] / [mem_scaling]
+                # N^8: O^3V^5 / N^6: O^3V^3
+                + 0.5 * einsum("ijkbde,acde->ijkabc", t3_2, hf.vvvv)
+                # N^8: O^5V^3 / N^6: O^3V^3
+                + 0.5 * einsum("jlmabc,iklm->ijkabc", t3_2, hf.oooo)
+            )
+            # prefactor of 18, because we have 18 terms each in the expression, while the
+            # antisymmetrisation generates 36 terms and introduces a prefactor of 1/36.
+            # Each of the 18 terms is therefore generated 2 times.
+            + 18 * ( 
+                # The scaling in the comments is given as: [comp_scaling] / [mem_scaling]
+                # N^7: O^3V^4 / N^6: O^3V^3
+                + 1 * einsum("kbcd,ijad->ijkabc",
+                             einsum("klce,lbde->kbcd", t2_1, hf.ovvv), t2_1)
+                # N^7: O^4V^3 / N^6: O^3V^3
+                + 1 * einsum("jklc,ilab->ijkabc",
+                             einsum("kmcd,lmjd->jklc", t2_1, hf.ooov), t2_1)
+            )
+        ).antisymmetrise(0, 1, 2).antisymmetrise(3, 4, 5)  # fmt: skip
+        return numerator / denom
+
+    @cached_member_function()
     def energy_correction(self, level: int = 2) -> float:
         """Obtain the MP energy correction at a particular level"""
         assert level >= 0
